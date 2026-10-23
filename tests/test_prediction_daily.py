@@ -1,0 +1,181 @@
+import pytest
+import pandas as pd
+import numpy as np
+from datetime import datetime, timedelta
+from unittest.mock import Mock, patch, MagicMock
+from turb_cot_forecast.services.daily.prediction_daily import PredictionDaily, PredictionError
+from turb_cot_forecast.schemas.data_pred import Pred
+
+
+class TestPredictionDaily:
+    """Test PredictionDaily class."""
+    
+    @pytest.fixture
+    def mock_params_and_models(self):
+        """Create mock parameters and models."""
+        return {
+            'params': {
+                'features_selected': {
+                    'TURB_t+1': ['feature1', 'feature2'],
+                    'TURB_t+2': ['feature1', 'feature2'],
+                    'TURB_t+3': ['feature1', 'feature2'],
+                    'TURB_t+4': ['feature1', 'feature2'],
+                    'TURB_t+5': ['feature1', 'feature2'],
+                    'TURB_t+6': ['feature1', 'feature2'],
+                    'TURB_t+7': ['feature1', 'feature2'],
+                },
+                'hyper_params': {}
+            },
+            'models': {
+                'model_h1': MagicMock(),
+                'model_h2': MagicMock(),
+                'model_h3': MagicMock(),
+                'model_h4': MagicMock(),
+                'model_h5': MagicMock(),
+                'model_h6': MagicMock(),
+                'model_h7': MagicMock(),
+            },
+            'quantile_models': {
+                1: {'median': MagicMock(), 'lower_95': MagicMock(), 'upper_95': MagicMock()},
+                2: {'median': MagicMock(), 'lower_95': MagicMock(), 'upper_95': MagicMock()},
+                3: {'median': MagicMock(), 'lower_95': MagicMock(), 'upper_95': MagicMock()},
+                4: {'median': MagicMock(), 'lower_95': MagicMock(), 'upper_95': MagicMock()},
+                5: {'median': MagicMock(), 'lower_95': MagicMock(), 'upper_95': MagicMock()},
+                6: {'median': MagicMock(), 'lower_95': MagicMock(), 'upper_95': MagicMock()},
+                7: {'median': MagicMock(), 'lower_95': MagicMock(), 'upper_95': MagicMock()},
+            }
+        }
+    
+    @pytest.fixture
+    def predictor(
+        self,
+        mock_params_and_models,
+        sample_turbidity_data,
+        sample_cot_data,
+        sample_water_temp_data,
+        sample_flow_data,
+        sample_weather_data,
+        sample_weather_forecast
+    ):
+        """Create a PredictionDaily instance."""
+        return PredictionDaily(
+            target="TURB",
+            params_and_models=mock_params_and_models,
+            turbidity_historic=sample_turbidity_data,
+            cot_historic=sample_cot_data,
+            water_temp_historic=sample_water_temp_data,
+            flow_historic_1=sample_flow_data,
+            weather_historic=sample_weather_data,
+            weather_forecast=sample_weather_forecast
+        )
+    
+    def test_initialization(self, predictor):
+        """Test PredictionDaily initialization."""
+        assert predictor.target == "TURB"
+        assert predictor.predictions is None
+        assert predictor.predictions_with_ci is None
+    
+    def test_validate_historic_data_success(self, predictor):
+        """Test successful data validation."""
+        predictor._validate_historic_data()  # Should not raise
+    
+    def test_validate_historic_data_missing_data(self, mock_params_and_models):
+        """Test validation with missing data."""
+        predictor = PredictionDaily(
+            target="TURB",
+            params_and_models=mock_params_and_models,
+            turbidity_historic=[],
+            cot_historic=[],
+            water_temp_historic=[],
+            flow_historic_1=[],
+            weather_historic=[]
+        )
+        
+        with pytest.raises(ValueError):
+            predictor._validate_historic_data()
+    
+    def test_convert_objects_to_dataframes(self, predictor):
+        """Test converting data objects to DataFrames."""
+        turb_df, cot_df, water_temp_df, flow_df_1, weather_df, flow_df_2, forecast_df = \
+            predictor._convert_objects_to_dataframes()
+        
+        assert isinstance(turb_df, pd.DataFrame)
+        assert isinstance(cot_df, pd.DataFrame)
+        assert isinstance(weather_df, pd.DataFrame)
+        assert isinstance(forecast_df, pd.DataFrame)
+    
+    @patch('turb_cot_forecast.services.daily.prediction_daily.ProcessDataDaily')
+    def test_preprocess_data(self, mock_processor, predictor):
+        """Test data preprocessing."""
+        mock_processor_instance = MagicMock()
+        mock_processor.return_value = mock_processor_instance
+        mock_processor_instance.process_data_daily.return_value = (
+            pd.DataFrame(np.random.randn(20, 10)),
+            pd.DataFrame(np.random.randn(7, 3))
+        )
+        
+        result = predictor.preprocess_data()
+        
+        assert isinstance(result, pd.DataFrame)
+    
+    @patch('turb_cot_forecast.services.daily.prediction_daily.ProcessDataDaily')
+    @patch('turb_cot_forecast.services.daily.prediction_daily.build_features_daily')
+    def test_build_features_daily(self, mock_build_features, mock_processor, predictor):
+        """Test feature building."""
+        mock_processor_instance = MagicMock()
+        mock_processor.return_value = mock_processor_instance
+        mock_processor_instance.process_data_daily.return_value = (
+            pd.DataFrame(np.random.randn(20, 10)),
+            pd.DataFrame(np.random.randn(7, 3))
+        )
+        
+        mock_build_features.return_value = (
+            pd.DataFrame(np.random.randn(1, 15)),
+            ['TURB_t+1', 'TURB_t+2', 'TURB_t+3', 'TURB_t+4', 'TURB_t+5', 'TURB_t+6', 'TURB_t+7']
+        )
+        
+        predictor.preprocess_data()
+        result = predictor.build_features_daily()
+        
+        assert isinstance(result, pd.DataFrame)
+    
+    def test_convert_to_prediction_objects(self, predictor):
+        """Test converting predictions to Pred objects."""
+        # Create mock predictions
+        predictor._df_processed = pd.DataFrame(
+            index=pd.date_range('2023-01-01', periods=1, freq='D')
+        )
+        
+        predictor._predictions_with_ci = pd.DataFrame({
+            'predicted_date': [datetime(2023, 1, 1)],
+            'pred_t+1': [2.8],
+            'lower_95_t+1': [2.1],
+            'upper_95_t+1': [3.5],
+            'pred_t+2': [2.9],
+            'lower_95_t+2': [2.2],
+            'upper_95_t+2': [3.6],
+            'pred_t+3': [3.0],
+            'lower_95_t+3': [2.3],
+            'upper_95_t+3': [3.7],
+            'pred_t+4': [3.1],
+            'lower_95_t+4': [2.4],
+            'upper_95_t+4': [3.8],
+            'pred_t+5': [3.2],
+            'lower_95_t+5': [2.5],
+            'upper_95_t+5': [3.9],
+            'pred_t+6': [3.3],
+            'lower_95_t+6': [2.6],
+            'upper_95_t+6': [4.0],
+            'pred_t+7': [3.4],
+            'lower_95_t+7': [2.7],
+            'upper_95_t+7': [4.1],
+        })
+        
+        objects = predictor.convert_to_prediction_objects(use_ci=True)
+        
+        assert isinstance(objects, list)
+        assert len(objects) == 7
+        assert all(isinstance(obj, Pred) for obj in objects)
+        assert objects[0].pred == 2.8
+        assert objects[0].lower_bound_95 == 2.1
+        assert objects[0].upper_bound_95 == 3.5

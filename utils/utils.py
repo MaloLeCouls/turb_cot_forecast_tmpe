@@ -1,0 +1,421 @@
+import pandas as pd
+import numpy as np
+from lightgbm import LGBMRegressor
+import optuna
+from sklearn.multioutput import MultiOutputRegressor
+from sklearn.metrics import mean_absolute_error
+
+import pandas as pd 
+import numpy as np 
+
+# Feature engineering
+def build_features_daily(target, df_input, horizon=7, is_inference=False, df_forecast=None):
+    """
+    Build features from input data.
+    """
+    
+    df = df_input.copy()
+    new_features = {}
+
+    flow_cols = [col for col in df.columns if col.startswith("flow_")]
+
+    target_cols = []
+    for h in range(1, horizon + 1):
+        col = f"{target}_t+{h}"
+        new_features[col] = df[target].shift(-h)
+        target_cols.append(col)
+
+    #Lags
+    for col in ['precipitation_sum','surface_temperature_celsius_max','relative_humidity_percent_max','TMPE']:
+        for lag in range(1,horizon+1):
+            new_features[f"{col}_lag{lag}"] = df[col].shift(lag) 
+
+    # --- ROLLING ---
+    windows = [3, 7, 15, 30]
+    for col in ["TURB", "COT"]:
+        for w in windows:
+            new_features[f"{col}_rollmean_{w}"] = df[col].rolling(w).mean()
+            new_features[f"{col}_rollmax_{w}"] = df[col].rolling(w).max()
+            new_features[f"{col}_rollsum_{w}"] = df[col].rolling(w).sum()
+
+    for col in flow_cols + ["precipitation_sum"]:
+        for w in windows:
+            new_features[f"{col}_rollmean_{w}"] = df[col].rolling(w).mean()
+            new_features[f"{col}_rollmax_{w}"] = df[col].rolling(w).max()
+            new_features[f"{col}_rollsum_{w}"] = df[col].rolling(w).sum()
+
+    # --- DYNAMICS ---
+    flow_cols = [col for col in df.columns if col.startswith("flow_")]
+    for h in range(1, horizon + 1):
+        dh_target = df[target].diff(h)
+        new_features[f"d{target}_{h}"] = dh_target
+        new_features[f"acc{target}_{h}"] = dh_target.diff(h)
+
+        for flow_col in flow_cols:
+            dh_debit = df[flow_col].diff(h)
+            new_features[f"dflow_{flow_col}_{h}"] = dh_debit
+            new_features[f"accflow_{flow_col}_{h}"] = dh_debit.diff(h)
+
+    # --- SEASONALITY ---
+    new_features["sin_doy"] = np.sin(2 * np.pi * df.index.dayofyear / 365)
+    new_features["cos_doy"] = np.cos(2 * np.pi * df.index.dayofyear / 365)
+
+    # --- INTERACTIONS ---
+    for flow_col in flow_cols:
+        new_features[f"precipitation_sum_x_{flow_col}"] = df["precipitation_sum"] * df[flow_col]
+    new_features[f"precipitation_sum_x_d{target}"] = df["precipitation_sum"] * df[target].diff()
+    
+    new_features["precipitation_sum_max3"] = df["precipitation_sum"].rolling(3).max()
+    new_features["precipitation_sum_max7"] = df["precipitation_sum"].rolling(7).max()
+    new_features["precipitation_sum_gradient"] = df["precipitation_sum"].diff()
+
+    # --- API ---
+    new_features['API_saturation_sol'] = df['precipitation_sum'].ewm(alpha=1 - 0.85, adjust=False).mean() * (1 / (1 - 0.85))
+    
+    for flow_col in flow_cols:
+        delta_debit = df[flow_col].diff()
+        new_features[f'choc_lessivage_{flow_col}'] = new_features['API_saturation_sol'] * delta_debit
+    
+    if not is_inference:
+        np.random.seed(42) 
+        new_features["SHADOW_RANDOM_NOISE"] = np.random.normal(0, 1, len(df))
+        for h in range(1, horizon + 1):
+            new_features[f"precipitation_sum_forecast_t+{h}"] = df["precipitation_sum"].shift(-h)
+            new_features[f"surface_temperature_celsius_max_forecast_t+{h}"] = df["surface_temperature_celsius_max"].shift(-h)
+            new_features[f"relative_humidity_percent_max_forecast_t+{h}"] = df["relative_humidity_percent_max"].shift(-h)
+    else:
+        for h in range(1, horizon + 1):
+            new_features[f"precipitation_sum_forecast_t+{h}"] = df_forecast["precipitation_sum"].iloc[h-1]
+            new_features[f"surface_temperature_celsius_max_forecast_t+{h}"] = df_forecast["surface_temperature_celsius_max"].iloc[h-1]
+            new_features[f"relative_humidity_percent_max_forecast_t+{h}"] = df_forecast["relative_humidity_percent_max"].iloc[h-1]
+    
+    # --- 10. FINAL MERGE AND CLEANING ---
+    df_new_features = pd.DataFrame(new_features, index=df.index)
+    df = pd.concat([df, df_new_features], axis=1)
+
+    if target in df.columns:
+        del df[target]
+    
+    if not is_inference:
+        return df.dropna(), target_cols
+    else:
+        if len(df) == 0:
+            raise ValueError("No valid data after removing NaN values")
+        return df.iloc[[-1]], target_cols
+
+
+# Clean target data
+def remove_sudden_spikes(target, data, max_rejets_consecutifs=3):
+    df = data.copy()
+    valeurs_brutes = df[target].values
+    valeurs_propres = []
+    
+    historique_valides = []
+
+    if target == 'TURB':
+        seuil_pourcentage=1.0
+        seuil_absolu_min=5.0
+    elif target == 'COT':
+        seuil_pourcentage=0.1
+        seuil_absolu_min=0.1
+
+    compteur_rejets = 0 
+    
+    for val_actuelle in valeurs_brutes:
+        if pd.isna(val_actuelle):
+            valeurs_propres.append(np.nan)
+            continue
+            
+        if len(historique_valides) == 0:
+            valeurs_propres.append(val_actuelle)
+            historique_valides.append(val_actuelle)
+            continue
+            
+        dernier_valide = historique_valides[-1]
+        saut_absolu = abs(val_actuelle - dernier_valide)
+        seuil_dynamique = max(seuil_absolu_min, dernier_valide * seuil_pourcentage)
+        
+        if saut_absolu > seuil_dynamique and compteur_rejets < max_rejets_consecutifs:
+            compteur_rejets += 1
+            
+            mediane_remplacement = np.median(historique_valides[-3:])
+            valeurs_propres.append(mediane_remplacement)
+            historique_valides.append(mediane_remplacement)
+            
+        else:
+            compteur_rejets = 0
+            
+            valeurs_propres.append(val_actuelle)
+            historique_valides.append(val_actuelle)
+            
+    df[f'{target}_clean'] = valeurs_propres
+    del df[target]
+    df.columns = [target]
+    return df
+
+def build_features_hourly(target, df_input, horizon=24, is_inference=False, df_forecast = None):
+    
+    df = df_input.copy()
+    df[f'{target}'] = df[f'{target}'].interpolate(method='time')
+
+    # --- DICTIONARY TO PREVENT FRAGMENTATION ---
+    new_features = {}
+
+    # ---- Debit name
+    flow_cols = [col for col in df.columns if col.startswith("flow_")]
+
+    # --- 1. TARGETS ---
+    target_cols = []
+    for h in range(1, horizon + 1):
+        col = f"{target}_t+{h}"
+        new_features[col] = df[target].shift(-h)
+        target_cols.append(col)
+
+    windows = [2, 5, 10, 15, 24, 48]
+
+    has_humidity = df['relative_humidity_percent_max'].notna().any()
+
+    cols_to_lag = ['precipitation_sum', 'surface_temperature_celsius_max']
+    
+    if has_humidity:
+        cols_to_lag.append('relative_humidity_percent_max')
+    else:
+        df = df.drop(columns=['relative_humidity_percent_max'])
+
+    # Lags
+    for col in cols_to_lag:
+        for lag in windows:
+            new_features[f"{col}_lag{lag}"] = df[col].shift(lag)
+
+    # --- 3. ROLLING (Smoothing and accumulation) ---
+    for w in windows:
+        new_features[f"{target}_rollmean_{w}"] = df[target].rolling(w).mean()
+        new_features[f"{target}_rollmax_{w}"] = df[target].rolling(w).max()
+        new_features[f"{target}_rollsum_{w}"] = df[target].rolling(w).sum()
+
+    for col in flow_cols + ["precipitation_sum"]:
+        for w in windows:
+            new_features[f"{col}_rollmean_{w}"] = df[col].rolling(w).mean()
+            new_features[f"{col}_rollmax_{w}"] = df[col].rolling(w).max()
+            new_features[f"{col}_rollsum_{w}"] = df[col].rolling(w).sum()
+
+    # --- 4. DYNAMICS (Velocity and acceleration) ---
+    flow_cols = [col for col in df.columns if col.startswith("flow_")]
+    for h in range(1, horizon + 1):
+        dh_target = df[target].diff(h)
+        new_features[f"d{target}_{h}"] = dh_target
+        new_features[f"acc{target}_{h}"] = dh_target.diff(h)
+
+        for flow_col in flow_cols:
+            dh_debit = df[flow_col].diff(h)
+            new_features[f"dflow_{flow_col}_{h}"] = dh_debit
+            new_features[f"accflow_{flow_col}_{h}"] = dh_debit.diff(h) 
+
+    # --- 5. SEASONALITY ---
+    new_features["sin_doy"] = np.sin(2 * np.pi * df.index.dayofyear / 365)
+    new_features["cos_doy"] = np.cos(2 * np.pi * df.index.dayofyear / 365)
+
+    # --- 6. INTERACTIONS ---
+    for flow_col in flow_cols:
+        new_features[f"precipitation_sum_x_{flow_col}"] = df["precipitation_sum"] * df[flow_col]
+    new_features[f"precipitation_sum_x_d{target}"] = df["precipitation_sum"] * df[target].diff()
+    
+    new_features["precipitation_sum_max3"]  = df["precipitation_sum"].rolling(3).max()
+    new_features["precipitation_sum_max7"]  = df["precipitation_sum"].rolling(7).max()
+    new_features["precipitation_sum_max12"]  = df["precipitation_sum"].rolling(12).max()
+    new_features["precipitation_sum_max24"]  = df["precipitation_sum"].rolling(24).max()
+    new_features["precipitation_sum_gradient"] = df["precipitation_sum"].diff()
+
+    # API
+    new_features['API_saturation_sol'] = df['precipitation_sum'].ewm(alpha=1 - 0.85, adjust=False).mean() * (1 / (1 - 0.85))
+    
+    # Force du lessivage combiné sol + rivière
+    for flow_col in flow_cols:
+        delta_debit = df[flow_col].diff()
+        new_features[f'choc_lessivage_{flow_col}'] = new_features['API_saturation_sol'] * delta_debit
+    
+    
+    if not is_inference:
+        # --- 9.5 VARIABLE FANTÔME (bruit) ---
+        np.random.seed(42) 
+        new_features["SHADOW_RANDOM_NOISE"] = np.random.normal(0, 1, len(df))
+        for h in range(1, horizon + 1):
+            # Rain
+            new_features[f"precipitation_sum_forecast_t+{h}"] = df["precipitation_sum"].shift(-h)
+            # Temperature
+            new_features[f"surface_temperature_celsius_max_forecast_t+{h}"] = df["surface_temperature_celsius_max"].shift(-h)
+            # # Humidity
+            if has_humidity:
+                new_features[f"relative_humidity_percent_max_forecast_t+{h}"] = df["relative_humidity_percent_max"].shift(-h)
+
+    else:
+        for h in range(1, horizon + 1):
+            # Rain
+            new_features[f"precipitation_sum_forecast_t+{h}"] = df_forecast["precipitation_sum"].iloc[h-1]
+            # Temperature
+            new_features[f"surface_temperature_celsius_max_forecast_t+{h}"] = df_forecast["surface_temperature_celsius_max"].iloc[h-1]
+            # Humidity
+            if has_humidity and 'relative_humidity_percent_max' in df_forecast.columns:
+                new_features[f"relative_humidity_percent_max_forecast_t+{h}"] = df_forecast["relative_humidity_percent_max"].iloc[h-1]
+    
+    # --- 10. FINAL MERGE AND CLEANING ---
+    df_new_features = pd.DataFrame(new_features, index=df.index)
+    df = pd.concat([df, df_new_features], axis=1)
+
+    del df[target]
+    
+    if target == 'TURB':
+        del df['COT']
+    elif target == 'COT':
+        del df['TURB']
+
+    if not is_inference:
+        return df.dropna(), target_cols
+    else:
+        return df.iloc[[-1]], target_cols    
+    
+    
+# Find hyperparameters
+def objective(tscv,trial, X, y):
+    params = {
+        'n_estimators': trial.suggest_int('n_estimators', 100, 1000),
+        'learning_rate': trial.suggest_float('learning_rate', 0.005, 0.01, log=True),
+        'num_leaves': trial.suggest_int('num_leaves', 50, 150),
+        'max_depth': trial.suggest_int('max_depth', 2, 6),
+        'min_child_samples': trial.suggest_int('min_child_samples', 50, 150),
+        'subsample': trial.suggest_float('subsample', 0.5, 1.0),
+        'colsample_bytree': trial.suggest_float('colsample_bytree', 0.5, 1.0),
+        'reg_alpha': trial.suggest_float('reg_alpha', 0.1, 100.0, log=True),
+        'reg_lambda': trial.suggest_float('reg_lambda', 0.1, 100.0, log=True),
+        'verbose': -1,
+        'random_state': 42
+    }
+
+    cv_scores = []
+    for train_idx, val_idx in tscv.split(X):
+        X_tr, X_va = X.iloc[train_idx], X.iloc[val_idx]
+        y_tr, y_va = y.iloc[train_idx], y.iloc[val_idx]
+        
+        base_model = LGBMRegressor(objective="quantile", alpha=0.5, **params)
+        
+        model = MultiOutputRegressor(base_model)
+        model.fit(X_tr, y_tr)
+        preds = model.predict(X_va)
+
+        cv_scores.append(mean_absolute_error(y_va, preds))
+
+    return np.mean(cv_scores)
+
+# Best parameters - MAE
+def search_optuna(tscv,X_trainval,y_trainval):
+
+    study = optuna.create_study(direction='minimize',sampler=optuna.samplers.TPESampler(seed=42))
+    study.optimize(lambda trial: objective(tscv,trial, X_trainval, y_trainval), n_trials=20, show_progress_bar=True)
+    best_params = study.best_params
+
+    return best_params
+
+# Features selection
+def selection_features(target,horizon,tscv,X_trainval,y_trainval,best_params):
+    final_features = {}
+
+    seuils_a_tester = [
+        1.0, 0.99, 0.98, 0.95, 0.90, 0.85, 0.80, 0.75,
+        0.70, 0.65, 0.60, 0.55, 0.50, 0.40, 0.30, 0.20, 0.15
+    ]
+
+    for h in range(1, horizon + 1):
+        target_col = f"{target}_t+{h}"
+        print(f"\n--- HORIZON : {target_col} ---")
+
+        cols_h = [c for c in X_trainval.columns if not ("_forecast_t+" in c and int(c.split("+")[-1]) > h)]
+        X_h = X_trainval[cols_h]
+        y_h = y_trainval[target_col]
+
+        print(f"Features selection by Cross-Validation")
+        importances_moy = np.zeros(len(cols_h))
+     
+        for train_idx, val_idx in tscv.split(X_h):
+            m = LGBMRegressor(**best_params, verbose=-1, alpha=0.5, objective="quantile", random_state=42)
+            m.fit(X_h.iloc[train_idx], y_h.iloc[train_idx])
+            importances_moy += m.feature_importances_ / tscv.n_splits
+    
+        df_imp = pd.DataFrame({'Feature': cols_h, 'Gain': importances_moy}).sort_values(by='Gain', ascending=False).reset_index(drop=True)
+        df_imp['Cumul'] = df_imp['Gain'].cumsum() / df_imp['Gain'].sum()
+
+        row_bruit = df_imp[df_imp['Feature'] == 'SHADOW_RANDOM_NOISE']
+        gain_bruit = row_bruit['Gain'].values[0]
+        rang_bruit = row_bruit.index[0] + 1
+        print(f"Noise : Position {rang_bruit}/{len(df_imp)} | Gain : {gain_bruit:.4f}")
+
+        resultats_seuils = []
+        for seuil in seuils_a_tester:
+            if seuil == 1.0:
+                feat_sel = cols_h
+            else :
+                feat_sel = df_imp[df_imp['Cumul'].shift(1, fill_value=0) <= seuil]['Feature'].tolist()
+
+            if len(feat_sel) == 0:
+                feat_sel = [df_imp['Feature'].iloc[0]]
+            
+            scores_s = []
+        
+            for t_idx, v_idx in tscv.split(X_h):
+                m_s = LGBMRegressor(**best_params, verbose=-1, alpha=0.5, objective="quantile", random_state=42)
+                m_s.fit(X_h[feat_sel].iloc[t_idx], y_h.iloc[t_idx])
+                scores_s.append(mean_absolute_error(y_h.iloc[v_idx], m_s.predict(X_h[feat_sel].iloc[v_idx])))
+
+            resultats_seuils.append({'Seuil': seuil, 'Nb_Features': len(feat_sel), 'MAE': np.mean(scores_s)})
+            print(f"Threshold: {seuil:<5} | Features: {len(feat_sel):<4} | MAE: {np.mean(scores_s):.4f}")
+        
+        df_res = pd.DataFrame(resultats_seuils)
+        tolerance = 0.015
+
+        seuil_acceptabilite = df_res['MAE'].min() * (1 + tolerance)
+        modeles_acceptables = df_res[df_res['MAE'] <= seuil_acceptabilite]
+        best_row = modeles_acceptables.loc[modeles_acceptables['Nb_Features'].idxmin()]
+
+        best_seuil = best_row['Seuil']
+
+        if best_seuil == 1.0:
+            feat_h = cols_h
+        else:
+            feat_h = df_imp[df_imp['Cumul'].shift(1, fill_value=0) <= best_seuil]['Feature'].tolist()
+            if len(feat_h) == 0:
+                feat_h = [df_imp['Feature'].iloc[0]]
+
+        gain_map = dict(zip(df_imp['Feature'], df_imp['Gain']))
+        feat_avant = len(feat_h)
+        
+        feat_h = [f for f in feat_h if gain_map[f] > gain_bruit and f != 'SHADOW_RANDOM_NOISE']
+        
+        print(f"Noise filter : {feat_avant - len(feat_h)} features not selected")
+        print(f"Final list : {len(feat_h)} features selected")
+        print(feat_h)
+        
+        final_features[target_col] = feat_h
+
+    return final_features
+
+# Train model
+def train_models_multi_horizon(best_params, X_train, y_train, final_features, target, horizon):
+    
+    final_models = {}
+
+    for h in range(1, horizon + 1):
+        target_col = f"{target}_t+{h}"
+        feat_h = final_features[target_col]
+        
+        cols_h = [c for c in feat_h if not ("_forecast_t+" in c and int(c.split("+")[-1]) > h)]
+        
+        print(f"Model training for horizon t+{h} with {len(cols_h)} features")
+        
+        m_final = LGBMRegressor(objective="quantile", alpha=0.5, **best_params, random_state=42, verbose=-1)
+        m_final.fit(X_train[cols_h], y_train[target_col])
+        
+        final_models[h] = m_final
+
+    return final_models
+
+
+
