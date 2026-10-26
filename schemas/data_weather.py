@@ -9,4 +9,7 @@ class Weather:
     surface_temperature_celsius_max: float
     measure_timestamp: datetime
     relative_humidity_percent_max: Optional[float] = None
+    surface_temperature_celsius_mean: Optional[float] = None
+    production_timestamp: Optional[datetime] = None
+
 
