@@ -2,6 +2,9 @@ import pandas as pd
 import numpy as np
 from lightgbm import LGBMRegressor
 import optuna
+from typing import List
+from turb_cot_forecast.schemas.data_water_temp import WaterTemp
+from dataclasses import dataclass
 from sklearn.multioutput import MultiOutputRegressor
 from sklearn.metrics import mean_absolute_error
 
@@ -417,5 +420,72 @@ def train_models_multi_horizon(best_params, X_train, y_train, final_features, ta
 
     return final_models
 
+# --- WATER TEMPERATURE (TMPE) ---
+def water_temp_to_series(objects: List[WaterTemp], freq: str) -> pd.Series:
+    # Étape 1 : extraire les dates des objets et les arrondir
+    index = pd.DatetimeIndex([o.measure_timestamp for o in objects])
+    if freq == "h":
+        index = index.floor("h")
+    else:
+        index = index.normalize()  # pour les jours 'D'
 
+    # Étape 2 : extraire les valeurs des objets dans une Series pandas
+    valeurs = [o.value for o in objects]
+    serie = pd.Series(valeurs, index=index, dtype=float)
+
+    # Étape 3 : garder le 1er en cas de doublon, puis trier par date
+    serie = serie[~serie.index.duplicated(keep="first")].sort_index()
+
+    # Étape 4 : créer la grille régulière sans trou de date
+    grille = pd.date_range(serie.index.min(), serie.index.max(), freq=freq)
+    return serie.reindex(grille)
+
+@dataclass(frozen=True)
+class WaterTempCleaning:
+    min_c: float = 0.5           # plage physique
+    max_c: float = 50.0
+    near_zero_c: float = 0.5     # quasi-zéro capteur
+    spike_guard: bool = True     # pics : en horaire seulement
+    spike_dev_c: float = 0.5     # Hampel : écart max à la médiane glissante
+    spike_jump_c: float = 0.35   # pic isolé : saut vers les deux voisins
+    spike_window: int = 7        # fenêtre de la médiane, en pas
+    flatline_min_run: int = 48   # capteur figé : nombre de pas identiques
+
+HOURLY_CLEANING = WaterTempCleaning()
+DAILY_CLEANING = WaterTempCleaning(spike_guard=False, flatline_min_run=5)
+
+def flag_out_of_range(series: pd.Series, min_c: float, max_c: float) -> pd.Series:
+    return series.notna() & ~series.between(min_c, max_c)
+
+
+def flag_near_zero(series: pd.Series, near_zero_c: float) -> pd.Series:
+    return series.notna() & (series < near_zero_c)
+
+
+def flag_spikes(series: pd.Series, dev_c: float, jump_c: float, window: int) -> pd.Series:
+    median = series.rolling(window, center=True, min_periods=3).median()
+    hampel = (series - median).abs() > dev_c
+    before, after = series.shift(1), series.shift(-1)
+    isolated = (
+        ((series - before).abs() > jump_c)
+        & ((series - after).abs() > jump_c)
+        & ((before - after).abs() < jump_c)
+    )
+    return hampel | isolated
+
+def flag_flatline(series: pd.Series, min_run: int) -> pd.Series:
+    valid = series.notna()
+    new_run = (series != series.shift(1)) | ~valid | ~valid.shift(1, fill_value=False)
+    run_id = new_run.cumsum()
+    run_len = run_id.map(run_id.value_counts())
+    return valid & (run_len >= min_run)
+
+def clean_water_temp(series: pd.Series, cleaning: WaterTempCleaning) -> pd.Series:
+    series = series.mask(flag_out_of_range(series, cleaning.min_c, cleaning.max_c))
+    series = series.mask(flag_near_zero(series, cleaning.near_zero_c))
+    if cleaning.spike_guard:
+        series = series.mask(
+            flag_spikes(series, cleaning.spike_dev_c, cleaning.spike_jump_c, cleaning.spike_window)
+        )
+    return series.mask(flag_flatline(series, cleaning.flatline_min_run))
 

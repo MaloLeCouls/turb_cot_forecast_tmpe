@@ -1,13 +1,24 @@
+import dataclasses
+from datetime import datetime
 import pytest
 import pandas as pd
 import numpy as np
+from turb_cot_forecast.schemas.data_water_temp import WaterTemp
 from turb_cot_forecast.utils.utils import (
+    DAILY_CLEANING,
+    HOURLY_CLEANING,
     build_features_daily,
     build_features_hourly,
+    clean_water_temp,
+    flag_flatline,
+    flag_near_zero,
+    flag_out_of_range,
+    flag_spikes,
     remove_sudden_spikes,
     search_optuna,
     selection_features,
-    train_models_multi_horizon
+    train_models_multi_horizon,
+    water_temp_to_series,
 )
 
 
@@ -411,3 +422,108 @@ class TestTrainModelsMultiHorizon:
             preds = models[h].predict(X_test[final_features[f'TURB_t+{h}']])
             assert len(preds) == 5
             assert all(isinstance(p, (int, float, np.number)) for p in preds)
+
+
+class TestWaterTempToSeries:
+    """Test water_temp_to_series function."""
+
+    def test_to_series_grille_horaire(self):
+        """Vérifie l'arrondi à l'heure pleine ('h') et l'apparition d'un NaN sur l'heure manquante (02:00)."""
+        objets = [
+            WaterTemp(measure_timestamp=datetime(2020, 1, 1, 0, 0), value=10.0),
+            WaterTemp(measure_timestamp=datetime(2020, 1, 1, 1, 30), value=11.0),
+            WaterTemp(measure_timestamp=datetime(2020, 1, 1, 3, 0), value=12.0),
+        ]
+
+        serie = water_temp_to_series(objets, freq="h")
+
+        index_attendu = pd.date_range("2020-01-01 00:00", "2020-01-01 03:00", freq="h")
+        assert list(serie.index) == list(index_attendu)
+        np.testing.assert_array_equal(serie.to_numpy(), [10.0, 11.0, np.nan, 12.0])
+
+    def test_to_series_doublon(self):
+        """Vérifie qu'en cas de deux mesures à la même heure, seule la première est gardée."""
+        objets = [
+            WaterTemp(measure_timestamp=datetime(2020, 1, 1, 5, 0), value=7.0),
+            WaterTemp(measure_timestamp=datetime(2020, 1, 1, 5, 0), value=8.0),
+        ]
+
+        serie = water_temp_to_series(objets, freq="h")
+
+        assert len(serie) == 1
+        assert serie.iloc[0] == 7.0
+
+    def test_to_series_journalier(self):
+        """Vérifie qu'en journalier ('D'), des mesures prises à 06:00 sont bien ramenées à minuit (00:00)."""
+        objets = [
+            WaterTemp(measure_timestamp=datetime(2020, 1, 1, 6, 0), value=6.01352),
+            WaterTemp(measure_timestamp=datetime(2020, 1, 2, 6, 0), value=5.70417),
+        ]
+
+        serie = water_temp_to_series(objets, freq="D")
+
+        assert list(serie.index) == [datetime(2020, 1, 1, 0, 0), datetime(2020, 1, 2, 0, 0)]
+        np.testing.assert_allclose(serie.to_numpy(), [6.01352, 5.70417])
+
+
+class TestWaterTempCleaning:
+    """Test water temperature cleaning rules."""
+
+    def test_cleaning_gele(self):
+        """Vérifie que les seuils de nettoyage ne peuvent pas être modifiés après coup."""
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            HOURLY_CLEANING.min_c = 3
+
+    def test_cleaning_journalier(self):
+        """Vérifie les seuils spécifiques au pas journalier."""
+        assert DAILY_CLEANING.spike_guard is False
+        assert DAILY_CLEANING.flatline_min_run == 5
+
+    def test_flag_out_of_range(self):
+        """Rejette hors de [min_c ; max_c] sans marquer les NaN."""
+        serie = pd.Series([0.0, 12.3, 60.0, -291666.0, np.nan])
+        masque = flag_out_of_range(serie, 0.5, 50.0)
+        assert list(masque) == [True, False, True, True, False]
+
+    def test_flag_near_zero(self):
+        """Rejette les valeurs strictement sous near_zero_c sans marquer les NaN."""
+        serie = pd.Series([0.0, 0.014, 0.6, np.nan])
+        masque = flag_near_zero(serie, 0.5)
+        assert list(masque) == [True, True, False, False]
+
+    def test_flag_spikes_hampel(self):
+        """Détecte un pic par la médiane glissante centrée malgré un voisin NaN."""
+        index = pd.date_range("2020-01-15 10:00", periods=7, freq="h")
+        serie = pd.Series([8.5, 8.546, 8.6, 9.786, np.nan, 8.7, 8.7], index=index)
+        masque = flag_spikes(serie, 0.5, 0.35, 7)
+        assert list(masque) == [False, False, False, True, False, False, False]
+
+    def test_flag_spikes_isole(self):
+        """Détecte un aller-retour isolé trop petit pour Hampel."""
+        index = pd.date_range("2020-02-28 09:00", periods=7, freq="h")
+        serie = pd.Series([8.416, 8.302, 8.3, 8.702, 8.3, 8.3, 8.259], index=index)
+        masque = flag_spikes(serie, 0.5, 0.35, 7)
+        assert list(masque) == [False, False, False, True, False, False, False]
+
+    def test_flag_flatline(self):
+        """Rejette une plage d'au moins min_run valeurs identiques consécutives ; un NaN coupe la plage."""
+        serie = pd.Series([5.0, 5.0, 5.0, np.nan, 5.0, 5.0, 6.0])
+        masque = flag_flatline(serie, 3)
+        assert list(masque) == [True, True, True, False, False, False, False]
+
+    def test_clean_tout_fige(self):
+        """60 heures identiques avec HOURLY_CLEANING doivent être entièrement rejetées."""
+        index = pd.date_range("2025-01-01", periods=60, freq="h")
+        serie = pd.Series([12.0] * 60, index=index)
+        propre = clean_water_temp(serie, HOURLY_CLEANING)
+        assert propre.notna().sum() == 0
+
+    def test_clean_journalier_sans_pics(self):
+        """Un saut de 14.0 est gardé en journalier (DAILY_CLEANING) mais rejeté en horaire (HOURLY_CLEANING)."""
+        valeurs = [10.0, 10.1, 14.0, 10.2, 10.3, 10.4, 10.5]
+        serie_j = pd.Series(valeurs, index=pd.date_range("2025-01-01", periods=7, freq="D"))
+        serie_h = pd.Series(valeurs, index=pd.date_range("2025-01-01", periods=7, freq="h"))
+
+        assert clean_water_temp(serie_j, DAILY_CLEANING).iloc[2] == 14.0
+        assert pd.isna(clean_water_temp(serie_h, HOURLY_CLEANING).iloc[2])
+
