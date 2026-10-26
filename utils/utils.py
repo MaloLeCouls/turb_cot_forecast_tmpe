@@ -420,84 +420,110 @@ def train_models_multi_horizon(best_params, X_train, y_train, final_features, ta
 
     return final_models
 
-# --- WATER TEMPERATURE (TMPE) ---
+# --- WATER TEMPERATURE ---
+
+# convert WaterTemp objects to a regular time series ('h' or 'D')
 def water_temp_to_series(objects: List[WaterTemp], freq: str) -> pd.Series:
-    # Étape 1 : extraire les dates des objets et les arrondir
+    # round timestamps to the hour ('h') or to midnight ('D')
     index = pd.DatetimeIndex([o.measure_timestamp for o in objects])
     if freq == "h":
         index = index.floor("h")
     else:
-        index = index.normalize()  # pour les jours 'D'
+        index = index.normalize()
 
-    # Étape 2 : extraire les valeurs des objets dans une Series pandas
+    # put values in a float series
     valeurs = [o.value for o in objects]
     serie = pd.Series(valeurs, index=index, dtype=float)
 
-    # Étape 3 : garder le 1er en cas de doublon, puis trier par date
+    # keep first value on duplicate dates and sort by date
     serie = serie[~serie.index.duplicated(keep="first")].sort_index()
 
-    # Étape 4 : créer la grille régulière sans trou de date
+    # reindex on a complete time grid
     grille = pd.date_range(serie.index.min(), serie.index.max(), freq=freq)
     return serie.reindex(grille)
 
+
+# thresholds for water temperature cleaning
 @dataclass(frozen=True)
 class WaterTempCleaning:
-    min_c: float = 0.5           # plage physique
-    max_c: float = 50.0
-    near_zero_c: float = 0.5     # quasi-zéro capteur
-    spike_guard: bool = True     # pics : en horaire seulement
-    spike_dev_c: float = 0.5     # Hampel : écart max à la médiane glissante
-    spike_jump_c: float = 0.35   # pic isolé : saut vers les deux voisins
-    spike_window: int = 7        # fenêtre de la médiane, en pas
-    flatline_min_run: int = 48   # capteur figé : nombre de pas identiques
+    min_c: float = 0.5           # minimum physically possible temperature (°C)
+    max_c: float = 50.0          # maximum physically possible temperature (°C)
+    near_zero_c: float = 0.5     # low value threshold near 0 °C
+    spike_guard: bool = True     # enable spike check (hourly mode)
+    spike_dev_c: float = 0.5     # max gap from rolling median (°C)
+    spike_jump_c: float = 0.35   # min jump from both neighbors (°C)
+    spike_window: int = 7        # rolling median window size
+    flatline_min_run: int = 48   # number of identical values in a row
 
+# default settings for hourly and daily data
 HOURLY_CLEANING = WaterTempCleaning()
 DAILY_CLEANING = WaterTempCleaning(spike_guard=False, flatline_min_run=5)
 
-#function to prevent outliers - made for water temperature in °C
+
+# flag values outside [min_c, max_c]
 def flag_out_of_range(series: pd.Series, min_c: float, max_c: float) -> pd.Series:
+    # ignore NaNs and mark values outside range
     return series.notna() & ~series.between(min_c, max_c)
 
-#function to prevent values that are too low
+
+# flag outliers like low values near 0°C
 def flag_near_zero(series: pd.Series, near_zero_c: float) -> pd.Series:
+    # ignore NaNs and mark values below near_zero_c
     return series.notna() & (series < near_zero_c)
 
-#function to prevent spikes of 2 types
+
+# flag sudden temperature spikes
 def flag_spikes(series: pd.Series, dev_c: float, jump_c: float, window: int) -> pd.Series:
+    # rule a: compare each point to its centered rolling median
     median = series.rolling(window, center=True, min_periods=3).median()
     hampel = (series - median).abs() > dev_c
+
+    # rule b: point jumps away from both neighbors
     before, after = series.shift(1), series.shift(-1)
     isolated = (
         ((series - before).abs() > jump_c)
         & ((series - after).abs() > jump_c)
         & ((before - after).abs() < jump_c)
     )
+
+    # flag if either rule is true
     return hampel | isolated
 
-#function to prevent flatlines
+
+# flag stuck sensors with at least min_run identical values in a row
 def flag_flatline(series: pd.Series, min_run: int) -> pd.Series:
     valid = series.notna()
+    # mark start of each new sequence
     new_run = (series != series.shift(1)) | ~valid | ~valid.shift(1, fill_value=False)
+    # number each sequence and count its length
     run_id = new_run.cumsum()
     run_len = run_id.map(run_id.value_counts())
+    # flag valid points in sequences of length >= min_run
     return valid & (run_len >= min_run)
 
-#clean the data with all of the cleaning functions
+
+# run all cleaning rules in order and replace bad values with NaN
 def clean_water_temp(series: pd.Series, cleaning: WaterTempCleaning) -> pd.Series:
+    # step 1 & 2: remove out-of-range and near-zero values
     series = series.mask(flag_out_of_range(series, cleaning.min_c, cleaning.max_c))
     series = series.mask(flag_near_zero(series, cleaning.near_zero_c))
+    # step 3: remove spikes if enabled
     if cleaning.spike_guard:
         series = series.mask(
             flag_spikes(series, cleaning.spike_dev_c, cleaning.spike_jump_c, cleaning.spike_window)
         )
+    # step 4: remove flatlines
     return series.mask(flag_flatline(series, cleaning.flatline_min_run))
 
-#create the hourly profile
+
+# build the 24x12 table of average hourly offsets per month
 def fit_diurnal_profile(series: pd.Series) -> np.ndarray:
     valid = series.dropna()
     if valid.empty:
         return np.zeros((24, 12), dtype=float)
+    # subtract daily mean from each value
     dev = valid - valid.groupby(valid.index.normalize()).transform("mean")
+    # average by (hour, month) and fill missing cells with 0.0
     table = (
         dev.groupby([valid.index.hour, valid.index.month])
         .mean()
@@ -507,11 +533,16 @@ def fit_diurnal_profile(series: pd.Series) -> np.ndarray:
     )
     return table.to_numpy(dtype=float)
 
-#extract the diurnal offset
+
+# get the profile offset for a list of timestamps
 def diurnal_offset(profile: np.ndarray, timestamps: pd.DatetimeIndex) -> np.ndarray:
+    # convert profile to numpy array
     profile_arr = np.asarray(profile, dtype=float)
+    # read value for each (hour, month - 1)
     return profile_arr[timestamps.hour, timestamps.month - 1]
 
+
+# predict temperature at origin + horizon hours
 def hourly_forecast(
     series: pd.Series,
     profile: np.ndarray,
@@ -519,15 +550,21 @@ def hourly_forecast(
     horizon: int,
 ) -> np.ndarray:
     origins = pd.DatetimeIndex(origins)
+    # target timestamps h hours ahead
     targets = origins + pd.Timedelta(hours=horizon)
+    # T(origin) - offset(origin) + offset(target)
     return (
         series.reindex(origins).to_numpy(dtype=float)
         - diurnal_offset(profile, origins)
         + diurnal_offset(profile, targets)
     )
 
+
+# compute 95% bounds [low, high] from past errors
 def residual_bounds(residuals, quantiles=(0.025, 0.975)) -> List[float]:
     arr = np.asarray(residuals, dtype=float)
+    # drop NaN / infinite values
     valid = arr[np.isfinite(arr)]
     low, high = np.quantile(valid, quantiles)
+    # return plain python floats
     return [float(low), float(high)]

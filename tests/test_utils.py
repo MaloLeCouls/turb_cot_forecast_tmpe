@@ -21,7 +21,8 @@ from turb_cot_forecast.utils.utils import (
     water_temp_to_series,
     fit_diurnal_profile,
     diurnal_offset,
-    hourly_forecast 
+    hourly_forecast,
+    residual_bounds
 )
 
 
@@ -530,6 +531,7 @@ class TestWaterTempCleaning:
         assert clean_water_temp(serie_j, DAILY_CLEANING).iloc[2] == 14.0
         assert pd.isna(clean_water_temp(serie_h, HOURLY_CLEANING).iloc[2])
 
+
 class TestWaterTempHourly:
     """Test hourly water temperature model utilities."""
 
@@ -580,3 +582,20 @@ class TestWaterTempHourly:
         preds = hourly_forecast(serie, profil, serie.index, horizon=24)
 
         assert preds == pytest.approx(serie.to_numpy(), abs=1e-12)
+
+    def test_residual_bounds_quantiles(self):
+        """Vérifie l'interpolation des quantiles 2.5 % et 97.5 % sur 5 résidus."""
+        bornes = residual_bounds([-0.2, -0.1, 0.0, 0.1, 0.3])
+        assert bornes == pytest.approx([-0.19, 0.28])
+
+    def test_residual_bounds_ignore_nan(self):
+        """Vérifie que les NaN sont ignorés sans modifier les bornes."""
+        bornes = residual_bounds([-0.2, -0.1, np.nan, 0.0, 0.1, 0.3])
+        assert bornes == pytest.approx([-0.19, 0.28])
+
+    def test_residual_bounds_types_python(self):
+        """Vérifie que le résultat est une liste de float Python."""
+        bornes = residual_bounds([-0.2, -0.1, 0.0, 0.1, 0.3])
+        assert isinstance(bornes, list)
+        assert type(bornes[0]) is float
+        assert type(bornes[1]) is float
