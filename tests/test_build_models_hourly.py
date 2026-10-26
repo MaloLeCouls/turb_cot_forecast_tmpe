@@ -1,8 +1,16 @@
 import pytest
 import pandas as pd
 import numpy as np
+import dataclasses
+from datetime import datetime, timedelta
 from unittest.mock import Mock, patch, MagicMock
-from turb_cot_forecast.services.hourly.build_models_hourly import BuildModelsHourly, ModelBuildingError
+from turb_cot_forecast.services.hourly.build_models_hourly import (
+    BuildModelsHourly,
+    BuildModelsWaterTempHourly,
+    ModelBuildingError,
+)
+from turb_cot_forecast.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast.utils.utils import HOURLY_CLEANING
 
 
 class TestBuildModelsHourly:
@@ -67,3 +75,23 @@ class TestBuildModelsHourly:
         assert builder.target == "TURB"
         assert builder.final_features is None
         assert builder.final_models is None
+
+
+class TestBuildModelsWaterTempHourly:
+    """Test BuildModelsWaterTempHourly class."""
+
+    def test_horaire_monde_constant(self):
+        # 3 days of constant 12.0 degrees every hour
+        t0 = datetime(2025, 1, 1, 0, 0)
+        objets = [
+            WaterTemp(measure_timestamp=t0 + timedelta(hours=i), value=12.0)
+            for i in range(72)
+        ]
+        # disable flatline check
+        cleaning = dataclasses.replace(HOURLY_CLEANING, flatline_min_run=10**6)
+        builder = BuildModelsWaterTempHourly(objets, cleaning=cleaning)
+        res = builder.build_pipeline()
+        # profile and bounds are zero
+        assert res["models"]["diurnal_profile"] == [[0.0] * 12 for _ in range(24)]
+        assert res["quantile_models"] == [[0.0, 0.0] for _ in range(24)]
+

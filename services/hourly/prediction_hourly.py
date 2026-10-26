@@ -4,7 +4,13 @@ from pathlib import Path
 from typing import Dict, List, Tuple, Optional
 from datetime import timedelta
 
-from turb_cot_forecast.utils.utils import build_features_hourly
+from turb_cot_forecast.utils.utils import (
+    WaterTempCleaning,
+    build_features_hourly,
+    clean_water_temp,
+    hourly_forecast,
+    water_temp_to_series,
+)
 from turb_cot_forecast.services.hourly.process_data_hourly import ProcessDataHourly
 
 # Import data models
@@ -13,6 +19,7 @@ from turb_cot_forecast.schemas.data_cot import COT
 from turb_cot_forecast.schemas.data_flow import Flow
 from turb_cot_forecast.schemas.data_weather import Weather
 from turb_cot_forecast.schemas.data_pred import Pred
+from turb_cot_forecast.schemas.data_water_temp import WaterTemp
 
 
 class PredictionError(Exception):
@@ -304,5 +311,122 @@ class PredictionHourly:
 
             return prediction_objects
 
+        except Exception as e:
+            raise PredictionError(f"Prediction pipeline execution failed: {str(e)}")
+
+
+# predictor for hourly water temperature
+class PredictionWaterTempHourly:
+    """Class for making hourly water temperature predictions from a trained model dict."""
+
+    HORIZON = 24
+
+    # store model dict and input data
+    def __init__(self, params_and_models: dict, water_temp_historic: List[WaterTemp]):
+        self._params_and_models = params_and_models
+        self._model_params = params_and_models.get("params", {})
+        self._trained_models = params_and_models.get("models", {})
+        self._quantile_models = params_and_models.get("quantile_models")
+        self._water_temp_historic = water_temp_historic or []
+        # empty attributes filled during prediction
+        self._series = None
+        self._predictions = None
+
+    # build and clean the hourly series with the rules saved in the model
+    def preprocess_data(self) -> pd.Series:
+        try:
+            if not self._water_temp_historic:
+                raise ValueError("water_temp_historic cannot be empty")
+            # rebuild cleaning rules from the model dict
+            cleaning = WaterTempCleaning(**self._model_params["cleaning"])
+            # convert objects to hourly grid and clean values
+            series = water_temp_to_series(self._water_temp_historic, freq="h")
+            series = clean_water_temp(series, cleaning)
+            if series.dropna().empty:
+                raise ValueError("No valid water temperature data after cleaning")
+            self._series = series
+            return series
+        except Exception as e:
+            raise PredictionError(f"Error during data preprocessing: {str(e)}")
+
+    # compute hourly forecasts and 95% bounds for horizons 1..24
+    def predict_with_confidence_intervals(self) -> pd.DataFrame:
+        try:
+            if self._series is None:
+                raise ValueError("Data not preprocessed. Call preprocess_data() first.")
+
+            # last valid timestamp is the forecast origin
+            origin = self._series.last_valid_index()
+            if origin is None:
+                raise ValueError("No valid observations found in data.")
+
+            # load profile as numpy array
+            profile = np.asarray(self._trained_models["diurnal_profile"], dtype=float)
+            origins = pd.DatetimeIndex([origin])
+
+            rows = []
+            for h in range(1, self.HORIZON + 1):
+                pred = float(hourly_forecast(self._series, profile, origins, h)[0])
+                bounds = self._quantile_models[h - 1]
+                rows.append({
+                    "horizon": h,
+                    "predicted_date": origin + pd.Timedelta(hours=h),
+                    "pred": pred,
+                    "lower_95": pred + bounds[0],
+                    "upper_95": pred + bounds[1],
+                })
+
+            self._predictions = pd.DataFrame(rows)
+            return self._predictions
+        except Exception as e:
+            raise PredictionError(f"Error during prediction: {str(e)}")
+
+    # convert predictions dataframe to a list of 24 Pred objects
+    def convert_to_prediction_objects(self) -> List[Pred]:
+        try:
+            if self._predictions is None:
+                raise ValueError("Predictions not available. Call predict_with_confidence_intervals() first.")
+
+            origin = self._series.last_valid_index()
+            prediction_date = origin + pd.Timedelta(hours=1)
+            prediction_objects = []
+
+            for row in self._predictions.itertuples():
+                pred_obj = Pred(
+                    prediction_date=prediction_date.to_pydatetime(),
+                    predicted_date=row.predicted_date.to_pydatetime(),
+                    time_horizon_in_days=row.horizon - 1,  # 0 to 23
+                    pred=float(row.pred),
+                    lower_bound_95=float(row.lower_95),
+                    upper_bound_95=float(row.upper_95),
+                )
+                prediction_objects.append(pred_obj)
+
+            return prediction_objects
+        except Exception as e:
+            raise PredictionError(f"Error converting predictions to objects: {str(e)}")
+
+    # run the full 3-step prediction workflow
+    def prediction_pipeline(self) -> List[Pred]:
+        try:
+            print("Starting prediction pipeline")
+
+            # step 1: preprocess data
+            print("Step 1/3: Preprocessing data")
+            self.preprocess_data()
+            print("Data preprocessed\n")
+
+            # step 2: predict with bounds
+            print("Step 2/3: Making predictions with CI")
+            self.predict_with_confidence_intervals()
+            print("Predictions made\n")
+
+            # step 3: convert to Pred objects
+            print("Step 3/3: Converting predictions to objects")
+            prediction_objects = self.convert_to_prediction_objects()
+            print("Predictions converted\n")
+
+            print("Prediction pipeline completed successfully")
+            return prediction_objects
         except Exception as e:
             raise PredictionError(f"Prediction pipeline execution failed: {str(e)}")

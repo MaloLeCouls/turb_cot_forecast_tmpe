@@ -1,10 +1,19 @@
 import pytest
 import pandas as pd
 import numpy as np
+import dataclasses
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from unittest.mock import Mock, patch, MagicMock
-from turb_cot_forecast.services.hourly.prediction_hourly import PredictionHourly, PredictionError
+from turb_cot_forecast.services.hourly.build_models_hourly import BuildModelsWaterTempHourly
+from turb_cot_forecast.services.hourly.prediction_hourly import (
+    PredictionHourly,
+    PredictionWaterTempHourly,
+    PredictionError,
+)
 from turb_cot_forecast.schemas.data_pred import Pred
+from turb_cot_forecast.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast.utils.utils import HOURLY_CLEANING
 
 
 class TestPredictionHourly:
@@ -109,3 +118,56 @@ class TestPredictionHourly:
         assert isinstance(objects, list)
         assert len(objects) == 24
         assert all(isinstance(obj, Pred) for obj in objects)
+
+
+class TestPredictionWaterTempHourly:
+    """Test PredictionWaterTempHourly class."""
+
+    def _constant_data(self):
+        t0 = datetime(2025, 1, 1, 0, 0)
+        return [
+            WaterTemp(measure_timestamp=t0 + timedelta(hours=i), value=12.0)
+            for i in range(72)
+        ]
+
+    def test_horaire_monde_constant_rejete(self):
+        # trained with flatline check disabled
+        objets = self._constant_data()
+        cleaning = dataclasses.replace(HOURLY_CLEANING, flatline_min_run=10**6)
+        res = BuildModelsWaterTempHourly(objets, cleaning=cleaning).build_pipeline()
+        # predict with default cleaning where flatline check rejects 72 identical points
+        res["params"]["cleaning"] = asdict(HOURLY_CLEANING)
+        with pytest.raises(PredictionError):
+            PredictionWaterTempHourly(res, objets).preprocess_data()
+
+    def test_horaire_dates(self):
+        objets = self._constant_data()
+        cleaning = dataclasses.replace(HOURLY_CLEANING, flatline_min_run=10**6)
+        res = BuildModelsWaterTempHourly(objets, cleaning=cleaning).build_pipeline()
+        predicteur = PredictionWaterTempHourly(res, objets)
+        preds = predicteur.prediction_pipeline()
+        assert len(preds) == 24
+        assert preds[0].prediction_date == objets[-1].measure_timestamp + timedelta(hours=1)
+        assert [p.time_horizon_in_days for p in preds] == list(range(24))
+
+    def test_horaire_origine_recule(self):
+        objets = self._constant_data()
+        # last point rejected by near-zero check
+        objets[-1] = WaterTemp(
+            measure_timestamp=objets[-1].measure_timestamp, value=0.0
+        )
+        cleaning = dataclasses.replace(HOURLY_CLEANING, flatline_min_run=10**6)
+        res = BuildModelsWaterTempHourly(objets, cleaning=cleaning).build_pipeline()
+        predicteur = PredictionWaterTempHourly(res, objets)
+        preds = predicteur.prediction_pipeline()
+        assert preds[0].prediction_date == objets[-2].measure_timestamp + timedelta(hours=1)
+
+    def test_horaire_liste_vide(self):
+        res = {
+            "params": {"cleaning": asdict(HOURLY_CLEANING), "horizon": 24},
+            "models": {},
+            "quantile_models": [],
+        }
+        with pytest.raises(PredictionError):
+            PredictionWaterTempHourly(res, []).preprocess_data()
+

@@ -1,23 +1,41 @@
 import pandas as pd
+import numpy as np
 import json
 from pathlib import Path
 from typing import Dict, Tuple, Optional, List
 import pickle
 from lightgbm import LGBMRegressor
+from dataclasses import asdict
+from datetime import datetime
 
 from sklearn.model_selection import TimeSeriesSplit
-from turb_cot_forecast.utils.utils import build_features_hourly, search_optuna, selection_features, train_models_multi_horizon
+from turb_cot_forecast.utils.utils import (
+    HOURLY_CLEANING,
+    WaterTempCleaning,
+    build_features_hourly,
+    clean_water_temp,
+    fit_diurnal_profile,
+    hourly_forecast,
+    residual_bounds,
+    search_optuna,
+    selection_features,
+    train_models_multi_horizon,
+    water_temp_to_series,
+)
 from turb_cot_forecast.services.hourly.process_data_hourly import ProcessDataHourly
+
 
 # Import data models
 from turb_cot_forecast.schemas.data_turbidity import Turbidity
 from turb_cot_forecast.schemas.data_cot import COT
 from turb_cot_forecast.schemas.data_flow import Flow
 from turb_cot_forecast.schemas.data_weather import Weather
+from turb_cot_forecast.schemas.data_water_temp import WaterTemp
 
 class ModelBuildingError(Exception):
     """Exception for errors during model building."""
     pass
+
 
 class BuildModelsHourly:
     """Class for building and training hourly models for a station."""
@@ -411,5 +429,103 @@ class BuildModelsHourly:
                 'quantile_models': self._quantile_models if train_quantiles else None
             }
 
+        except Exception as e:
+            raise ModelBuildingError(f"Pipeline execution failed: {str(e)}")
+
+
+# model builder for hourly water temperature
+class BuildModelsWaterTempHourly:
+    """Class for building and training hourly water temperature models."""
+
+    QUANTILES = (0.025, 0.975)
+
+    # store input data and settings
+    def __init__(
+        self,
+        water_temp_historic: List[WaterTemp],
+        cleaning: WaterTempCleaning = HOURLY_CLEANING,
+        horizon: int = 24,
+        train_cut: Optional[datetime] = None,
+    ):
+        self._water_temp_historic = water_temp_historic or []
+        self.cleaning = cleaning
+        self.horizon = horizon
+        self.train_cut = train_cut
+        # empty attributes filled during training
+        self._series = None
+        self._profile = None
+        self._quantile_models = None
+
+    # build and clean the hourly temperature series
+    def extract_data(self) -> pd.Series:
+        try:
+            if not self._water_temp_historic:
+                raise ValueError("water_temp_historic cannot be empty")
+            # convert objects to hourly grid and clean values
+            series = water_temp_to_series(self._water_temp_historic, freq="h")
+            series = clean_water_temp(series, self.cleaning)
+            # cut series at train_cut if set
+            if self.train_cut is not None:
+                series = series[series.index <= pd.Timestamp(self.train_cut)]
+            if series.dropna().empty:
+                raise ValueError("No valid water temperature data after cleaning")
+            self._series = series
+            return series
+        except Exception as e:
+            raise ModelBuildingError(f"Error during data extraction: {str(e)}")
+
+    # compute the 24x12 monthly profile
+    def fit_profile(self, series: pd.Series) -> np.ndarray:
+        try:
+            # compute average hourly offsets per month
+            profile = fit_diurnal_profile(series)
+            self._profile = profile
+            return profile
+        except Exception as e:
+            raise ModelBuildingError(f"Error during profile fitting: {str(e)}")
+
+    # compute 95% error bounds for each horizon
+    def fit_bounds(self, series: pd.Series, profile: np.ndarray) -> List[List[float]]:
+        try:
+            origins = series.index
+            bounds = []
+            # get errors (observed - predicted) for each horizon
+            for h in range(1, self.horizon + 1):
+                predicted = hourly_forecast(series, profile, origins, h)
+                observed = series.reindex(origins + pd.Timedelta(hours=h)).to_numpy(dtype=float)
+                bounds.append(residual_bounds(observed - predicted, self.QUANTILES))
+            self._quantile_models = bounds
+            return bounds
+        except Exception as e:
+            raise ModelBuildingError(f"Error during bounds fitting: {str(e)}")
+
+    # run all 3 training steps and return model dict
+    def build_pipeline(self) -> Dict:
+        try:
+            print("Starting model building pipeline")
+
+            # step 1: extract and clean data
+            print("Step 1/3: Extracting data")
+            series = self.extract_data()
+            print("Data extracted successfully\n")
+
+            # step 2: fit profile
+            print("Step 2/3: Fitting diurnal profile")
+            profile = self.fit_profile(series)
+            print("Diurnal profile fitted successfully\n")
+
+            # step 3: fit bounds
+            print("Step 3/3: Fitting confidence bounds")
+            bounds = self.fit_bounds(series, profile)
+            print("Confidence bounds fitted successfully\n")
+
+            print("Pipeline completed successfully!")
+
+            # return params, profile and bounds
+            return {
+                "params": {"cleaning": asdict(self.cleaning), "horizon": int(self.horizon)},
+                "models": {"diurnal_profile": profile.tolist()},
+                "quantile_models": bounds,
+            }
         except Exception as e:
             raise ModelBuildingError(f"Pipeline execution failed: {str(e)}")
