@@ -19,6 +19,9 @@ from turb_cot_forecast.utils.utils import (
     selection_features,
     train_models_multi_horizon,
     water_temp_to_series,
+    fit_diurnal_profile,
+    diurnal_offset,
+    hourly_forecast 
 )
 
 
@@ -527,3 +530,53 @@ class TestWaterTempCleaning:
         assert clean_water_temp(serie_j, DAILY_CLEANING).iloc[2] == 14.0
         assert pd.isna(clean_water_temp(serie_h, HOURLY_CLEANING).iloc[2])
 
+class TestWaterTempHourly:
+    """Test hourly water temperature model utilities."""
+
+    def test_profil_diurne(self):
+        """Vérifie le calcul de P[heure, mois - 1] et le remplissage à 0 des mois absents."""
+        index = pd.date_range("2025-07-01 00:00", periods=48, freq="h")
+        serie = pd.Series(10.0, index=index)
+        serie[serie.index.hour == 14] = 11.0
+
+        profil = fit_diurnal_profile(serie)
+
+        assert profil.shape == (24, 12)
+        assert profil[14, 6] == pytest.approx(0.9583, abs=1e-4)
+        assert profil[3, 6] == pytest.approx(-0.0417, abs=1e-4)
+        assert profil[3, 0] == 0.0
+
+    def test_diurnal_offset(self):
+        """Vérifie la lecture vectorisée de P[heure, mois - 1] sur plusieurs horodatages."""
+        index = pd.date_range("2025-07-01 00:00", periods=48, freq="h")
+        serie = pd.Series(10.0, index=index)
+        serie[serie.index.hour == 14] = 11.0
+        profil = fit_diurnal_profile(serie)
+
+        horodatages = pd.DatetimeIndex(["2025-07-01 14:00", "2025-07-01 03:00"])
+        offsets = diurnal_offset(profil, horodatages)
+
+        assert offsets == pytest.approx([0.9583, -0.0417], abs=1e-4)
+
+    def test_hourly_forecast_h6(self):
+        """À 08:00 (10 °C), prévoir H+6 (14:00) redonne 10 - (-1/24) + (23/24) = 11.0 °C."""
+        index = pd.date_range("2025-07-01 00:00", periods=48, freq="h")
+        serie = pd.Series(10.0, index=index)
+        serie[serie.index.hour == 14] = 11.0
+        profil = fit_diurnal_profile(serie)
+
+        origines = pd.DatetimeIndex(["2025-07-01 08:00"])
+        preds = hourly_forecast(serie, profil, origines, horizon=6)
+
+        assert preds == pytest.approx([11.0], abs=1e-4)
+
+    def test_hourly_forecast_h24(self):
+        """À H+24 dans le même mois, les décalages s'annulent et on retrouve T(origine)."""
+        index = pd.date_range("2025-07-01 00:00", periods=48, freq="h")
+        serie = pd.Series(10.0, index=index)
+        serie[serie.index.hour == 14] = 11.0
+        profil = fit_diurnal_profile(serie)
+
+        preds = hourly_forecast(serie, profil, serie.index, horizon=24)
+
+        assert preds == pytest.approx(serie.to_numpy(), abs=1e-12)

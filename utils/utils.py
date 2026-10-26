@@ -454,14 +454,15 @@ class WaterTempCleaning:
 HOURLY_CLEANING = WaterTempCleaning()
 DAILY_CLEANING = WaterTempCleaning(spike_guard=False, flatline_min_run=5)
 
+#function to prevent outliers - made for water temperature in °C
 def flag_out_of_range(series: pd.Series, min_c: float, max_c: float) -> pd.Series:
     return series.notna() & ~series.between(min_c, max_c)
 
-
+#function to prevent values that are too low
 def flag_near_zero(series: pd.Series, near_zero_c: float) -> pd.Series:
     return series.notna() & (series < near_zero_c)
 
-
+#function to prevent spikes of 2 types
 def flag_spikes(series: pd.Series, dev_c: float, jump_c: float, window: int) -> pd.Series:
     median = series.rolling(window, center=True, min_periods=3).median()
     hampel = (series - median).abs() > dev_c
@@ -473,6 +474,7 @@ def flag_spikes(series: pd.Series, dev_c: float, jump_c: float, window: int) -> 
     )
     return hampel | isolated
 
+#function to prevent flatlines
 def flag_flatline(series: pd.Series, min_run: int) -> pd.Series:
     valid = series.notna()
     new_run = (series != series.shift(1)) | ~valid | ~valid.shift(1, fill_value=False)
@@ -480,6 +482,7 @@ def flag_flatline(series: pd.Series, min_run: int) -> pd.Series:
     run_len = run_id.map(run_id.value_counts())
     return valid & (run_len >= min_run)
 
+#clean the data with all of the cleaning functions
 def clean_water_temp(series: pd.Series, cleaning: WaterTempCleaning) -> pd.Series:
     series = series.mask(flag_out_of_range(series, cleaning.min_c, cleaning.max_c))
     series = series.mask(flag_near_zero(series, cleaning.near_zero_c))
@@ -489,3 +492,42 @@ def clean_water_temp(series: pd.Series, cleaning: WaterTempCleaning) -> pd.Serie
         )
     return series.mask(flag_flatline(series, cleaning.flatline_min_run))
 
+#create the hourly profile
+def fit_diurnal_profile(series: pd.Series) -> np.ndarray:
+    valid = series.dropna()
+    if valid.empty:
+        return np.zeros((24, 12), dtype=float)
+    dev = valid - valid.groupby(valid.index.normalize()).transform("mean")
+    table = (
+        dev.groupby([valid.index.hour, valid.index.month])
+        .mean()
+        .unstack()
+        .reindex(index=range(24), columns=range(1, 13))
+        .fillna(0.0)
+    )
+    return table.to_numpy(dtype=float)
+
+#extract the diurnal offset
+def diurnal_offset(profile: np.ndarray, timestamps: pd.DatetimeIndex) -> np.ndarray:
+    profile_arr = np.asarray(profile, dtype=float)
+    return profile_arr[timestamps.hour, timestamps.month - 1]
+
+def hourly_forecast(
+    series: pd.Series,
+    profile: np.ndarray,
+    origins: pd.DatetimeIndex,
+    horizon: int,
+) -> np.ndarray:
+    origins = pd.DatetimeIndex(origins)
+    targets = origins + pd.Timedelta(hours=horizon)
+    return (
+        series.reindex(origins).to_numpy(dtype=float)
+        - diurnal_offset(profile, origins)
+        + diurnal_offset(profile, targets)
+    )
+
+def residual_bounds(residuals, quantiles=(0.025, 0.975)) -> List[float]:
+    arr = np.asarray(residuals, dtype=float)
+    valid = arr[np.isfinite(arr)]
+    low, high = np.quantile(valid, quantiles)
+    return [float(low), float(high)]
