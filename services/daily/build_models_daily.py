@@ -1,11 +1,26 @@
 import pandas as pd
+import numpy as np
 import json
 from pathlib import Path
 from typing import Dict, Tuple, Optional, List
+from dataclasses import asdict
 import pickle
 from lightgbm import LGBMRegressor
 from sklearn.model_selection import TimeSeriesSplit
-from turb_cot_forecast.utils.utils import build_features_daily, search_optuna, selection_features, train_models_multi_horizon
+from sklearn.linear_model import LinearRegression
+from turb_cot_forecast.utils.utils import (
+    DAILY_CLEANING,
+    WaterTempCleaning,
+    build_features_daily,
+    bulletins_to_series,
+    clean_water_temp,
+    daily_features,
+    residual_bounds,
+    search_optuna,
+    selection_features,
+    train_models_multi_horizon,
+    water_temp_to_series,
+)
 from turb_cot_forecast.services.daily.process_data_daily import ProcessDataDaily
 
 # Import data models
@@ -441,3 +456,118 @@ class BuildModelsDaily:
 
         except Exception as e:
             raise ModelBuildingError(f"Pipeline execution failed: {str(e)}")
+
+
+# model builder for daily water temperature
+class BuildModelsWaterTempDaily:
+    """Class for building and training daily water temperature models."""
+
+    FEATURES = ["air_prevu", "eau_t0", "eau_t0_moins_1", "mois_sin", "mois_cos"]
+    QUANTILES = (0.025, 0.975)
+
+    # store input data and settings
+    def __init__(
+        self,
+        water_temp_historic: List[WaterTemp],
+        weather_forecast_historic: List[Weather],
+        cleaning: WaterTempCleaning = DAILY_CLEANING,
+        horizon: int = 7,
+    ):
+        self._water_temp_historic = water_temp_historic or []
+        self._weather_forecast_historic = weather_forecast_historic or []
+        self.cleaning = cleaning
+        self.horizon = horizon
+        # empty attributes filled during training
+        self._tables = None
+        self._models = None
+        self._quantile_models = None
+
+    # build and clean daily series and feature tables
+    def extract_data(self) -> Dict[int, pd.DataFrame]:
+        try:
+            if not self._water_temp_historic:
+                raise ValueError("water_temp_historic cannot be empty")
+            if not self._weather_forecast_historic:
+                raise ValueError("weather_forecast_historic cannot be empty")
+
+            # convert objects to daily grid and clean values
+            series = water_temp_to_series(self._water_temp_historic, freq="D")
+            clean_series = clean_water_temp(series, self.cleaning)
+            bulletins = bulletins_to_series(self._weather_forecast_historic)
+
+            # prepare 5 features and target for each horizon
+            tables = {}
+            for h in range(1, self.horizon + 1):
+                df = daily_features(clean_series, bulletins, horizon=h)
+                df["y"] = clean_series.shift(-h)
+                tables[h] = df.dropna()
+
+            self._tables = tables
+            return tables
+        except Exception as e:
+            raise ModelBuildingError(f"Error during data extraction: {str(e)}")
+
+    # fit one linear regression per horizon and extract weights
+    def train_models(self, tables: Dict[int, pd.DataFrame]) -> List[Dict]:
+        try:
+            models = []
+            for h in range(1, self.horizon + 1):
+                table = tables[h]
+                reg = LinearRegression().fit(table[self.FEATURES], table["y"])
+                models.append({
+                    "coef": [float(c) for c in reg.coef_],
+                    "intercept": float(reg.intercept_),
+                })
+            self._models = models
+            return models
+        except Exception as e:
+            raise ModelBuildingError(f"Error during model training: {str(e)}")
+
+    # compute 95% error bounds for each horizon
+    def fit_bounds(self, tables: Dict[int, pd.DataFrame], models: List[Dict]) -> List[List[float]]:
+        try:
+            bounds = []
+            for h in range(1, self.horizon + 1):
+                table = tables[h]
+                m = models[h - 1]
+                y_pred = m["intercept"] + np.dot(table[self.FEATURES].to_numpy(dtype=float), m["coef"])
+                residuals = table["y"].to_numpy(dtype=float) - y_pred
+                bounds.append(residual_bounds(residuals, self.QUANTILES))
+            self._quantile_models = bounds
+            return bounds
+        except Exception as e:
+            raise ModelBuildingError(f"Error during bounds fitting: {str(e)}")
+
+    # run all 3 training steps and return model dict
+    def build_pipeline(self) -> Dict:
+        try:
+            print("Starting model building pipeline")
+
+            # step 1: extract and clean data
+            print("Step 1/3: Extracting data")
+            tables = self.extract_data()
+            print("Data extracted successfully\n")
+
+            # step 2: train daily models
+            print("Step 2/3: Training daily models")
+            models = self.train_models(tables)
+            print("Daily models trained successfully\n")
+
+            # step 3: fit bounds
+            print("Step 3/3: Fitting confidence bounds")
+            bounds = self.fit_bounds(tables, models)
+            print("Confidence bounds fitted successfully\n")
+
+            print("Pipeline completed successfully!")
+            return {
+                "params": {
+                    "cleaning": asdict(self.cleaning),
+                    "horizon": self.horizon,
+                    "features": self.FEATURES,
+                },
+                "models": models,
+                "quantile_models": bounds,
+            }
+        except Exception as e:
+            raise ModelBuildingError(f"Pipeline execution failed: {str(e)}")
+

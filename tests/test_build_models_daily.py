@@ -1,8 +1,16 @@
 import pytest
+import json
 import pandas as pd
 import numpy as np
+from datetime import datetime, timedelta
 from unittest.mock import Mock, patch, MagicMock
-from turb_cot_forecast.services.daily.build_models_daily import BuildModelsDaily, ModelBuildingError
+from turb_cot_forecast.services.daily.build_models_daily import (
+    BuildModelsDaily,
+    BuildModelsWaterTempDaily,
+    ModelBuildingError,
+)
+from turb_cot_forecast.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast.schemas.data_weather import Weather
 
 
 class TestBuildModelsDaily:
@@ -565,3 +573,49 @@ class TestBuildModelsDaily:
         
         with pytest.raises(ModelBuildingError):
             builder_with_more_data.train_quantile_models(X, y)
+
+
+class TestBuildModelsWaterTempDaily:
+    """Test BuildModelsWaterTempDaily class."""
+
+    def test_journalier_build_json(self):
+        t0 = datetime(2025, 1, 1)
+        # 60 days of varying water temperature
+        water = [
+            WaterTemp(
+                measure_timestamp=t0 + timedelta(days=i),
+                value=float(10.0 + 0.1 * i + 0.3 * np.sin(i)),
+            )
+            for i in range(60)
+        ]
+        # for each day, forecasts emitted at 13:00 for the next 8 days
+        forecasts = []
+        for i in range(60):
+            emission = t0 + timedelta(days=i, hours=13)
+            for target_offset in range(1, 9):
+                target_date = t0 + timedelta(days=i + target_offset)
+                forecasts.append(
+                    Weather(
+                        precipitation_sum=0.0,
+                        surface_temperature_celsius_max=15.0,
+                        measure_timestamp=target_date,
+                        surface_temperature_celsius_mean=float(12.0 + 0.2 * np.cos(i)),
+                        production_timestamp=emission,
+                    )
+                )
+
+        builder = BuildModelsWaterTempDaily(
+            water_temp_historic=water,
+            weather_forecast_historic=forecasts,
+            horizon=7,
+        )
+        res = builder.build_pipeline()
+
+        assert len(res["models"]) == 7
+        assert len(res["quantile_models"]) == 7
+        # check JSON serialization
+        json_str = json.dumps(res)
+        assert isinstance(json_str, str)
+        loaded = json.loads(json_str)
+        assert len(loaded["models"]) == 7
+
