@@ -4,6 +4,7 @@ import pytest
 import pandas as pd
 import numpy as np
 from turb_cot_forecast.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast.schemas.data_weather import Weather
 from turb_cot_forecast.utils.utils import (
     DAILY_CLEANING,
     HOURLY_CLEANING,
@@ -22,7 +23,9 @@ from turb_cot_forecast.utils.utils import (
     fit_diurnal_profile,
     diurnal_offset,
     hourly_forecast,
-    residual_bounds
+    residual_bounds,
+    bulletins_to_series,
+    daily_features,
 )
 
 
@@ -599,3 +602,51 @@ class TestWaterTempHourly:
         assert isinstance(bornes, list)
         assert type(bornes[0]) is float
         assert type(bornes[1]) is float
+
+
+class TestWaterTempDaily:
+    """Test daily water temperature model utilities."""
+
+    def test_bulletins_dernier_emis(self):
+        # 2 bulletins for target 15/07 emitted on 14/07 (13:00 then 01:00)
+        w1 = Weather(
+            precipitation_sum=0.0,
+            surface_temperature_celsius_max=25.0,
+            measure_timestamp=datetime(2025, 7, 15),
+            surface_temperature_celsius_mean=21.4,
+            production_timestamp=datetime(2025, 7, 14, 13, 0),
+        )
+        w2 = Weather(
+            precipitation_sum=0.0,
+            surface_temperature_celsius_max=25.0,
+            measure_timestamp=datetime(2025, 7, 15),
+            surface_temperature_celsius_mean=20.0,
+            production_timestamp=datetime(2025, 7, 14, 1, 0),
+        )
+        # forecast without production_timestamp should be ignored
+        w3 = Weather(
+            precipitation_sum=0.0,
+            surface_temperature_celsius_max=25.0,
+            measure_timestamp=datetime(2025, 7, 15),
+            surface_temperature_celsius_mean=19.0,
+            production_timestamp=None,
+        )
+        serie = bulletins_to_series([w1, w2, w3])
+        assert len(serie) == 1
+        assert serie.loc[(pd.Timestamp("2025-07-14"), pd.Timestamp("2025-07-15"))] == 21.4
+
+    def test_daily_features_ligne(self):
+        index = pd.date_range("2025-07-13", "2025-07-14", freq="D")
+        water = pd.Series([20.0, 21.0], index=index)
+        bulletins = pd.Series(
+            [21.4],
+            index=pd.MultiIndex.from_tuples(
+                [(pd.Timestamp("2025-07-14"), pd.Timestamp("2025-07-15"))],
+                names=["emission", "cible"],
+            ),
+        )
+        features = daily_features(water, bulletins, horizon=1)
+        row = features.loc["2025-07-14"].to_numpy()
+        expected = [21.4, 21.0, 20.0, 0.0, -1.0]
+        assert row == pytest.approx(expected, abs=1e-9)
+
