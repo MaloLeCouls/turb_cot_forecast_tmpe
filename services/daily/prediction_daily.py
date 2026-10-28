@@ -4,7 +4,15 @@ from pathlib import Path
 from typing import Dict, List, Tuple, Optional
 from datetime import timedelta
 
-from turb_cot_forecast.utils.utils import build_features_daily
+from turb_cot_forecast.utils.utils import (
+    DAILY_CLEANING,
+    WaterTempCleaning,
+    build_features_daily,
+    bulletins_to_series,
+    clean_water_temp,
+    daily_features,
+    water_temp_to_series,
+)
 from turb_cot_forecast.services.daily.process_data_daily import ProcessDataDaily
 
 # Import data models
@@ -413,3 +421,175 @@ class PredictionDaily:
 
         except Exception as e:
             raise PredictionError(f"Prediction pipeline execution failed: {str(e)}")
+
+
+# model predictor for daily water temperature
+class PredictionWaterTempDaily:
+    """Class for making daily water temperature predictions."""
+
+    HORIZON = 7
+
+    # store model dict and input data
+    def __init__(
+        self,
+        params_and_models: dict,
+        water_temp_historic: List[WaterTemp],
+        weather_forecast: List[Weather],
+    ):
+        self._params_and_models = params_and_models
+        self._model_params = params_and_models.get("params", {})
+        self._trained_models = params_and_models.get("models", [])
+        self._quantile_models = params_and_models.get("quantile_models", [])
+        self._features = self._model_params.get(
+            "features", ["air_prevu", "eau_t0", "eau_t0_moins_1", "mois_sin", "mois_cos"]
+        )
+        self._water_temp_historic = water_temp_historic or []
+        self._weather_forecast = weather_forecast or []
+        # empty attributes filled during prediction
+        self._series = None
+        self._bulletins = None
+        self._features_df = None
+        self._predictions = None
+
+    # build and clean the daily series and weather forecasts
+    def preprocess_data(self):
+        try:
+            if not self._water_temp_historic:
+                raise ValueError("water_temp_historic cannot be empty")
+            if not self._weather_forecast:
+                raise ValueError(
+                    "weather_forecast cannot be empty. Lancer après l'enregistrement du bulletin de 13:00."
+                )
+
+            # rebuild cleaning rules from the model dict
+            cleaning_params = self._model_params.get("cleaning")
+            cleaning = WaterTempCleaning(**cleaning_params) if cleaning_params else DAILY_CLEANING
+
+            # convert objects to daily grid and clean values
+            series = water_temp_to_series(self._water_temp_historic, freq="D")
+            clean_series = clean_water_temp(series, cleaning)
+            t0 = clean_series.last_valid_index()
+            if t0 is None:
+                raise ValueError("No valid water temperature data after cleaning")
+
+            # check that yesterday value exists
+            t_minus_1 = t0 - pd.Timedelta(days=1)
+            if t_minus_1 not in clean_series.index or pd.isna(clean_series.loc[t_minus_1]):
+                raise ValueError(f"Missing T(T0 - 1) at {t_minus_1.strftime('%Y-%m-%d')}")
+
+            # read weather bulletins
+            bulletins = bulletins_to_series(self._weather_forecast)
+            self._series = clean_series
+            self._bulletins = bulletins
+            return clean_series, bulletins
+        except Exception as e:
+            raise PredictionError(f"Error during data preprocessing: {str(e)}")
+
+    # extract T0 feature row for each horizon
+    def build_features_daily(self) -> pd.DataFrame:
+        try:
+            if self._series is None or self._bulletins is None:
+                raise ValueError("Data not preprocessed. Call preprocess_data() first.")
+
+            t0 = self._series.last_valid_index()
+            rows = []
+            for h in range(1, self.HORIZON + 1):
+                df_h = daily_features(self._series, self._bulletins, horizon=h)
+                if t0 not in df_h.index:
+                    raise ValueError(f"T0 ({t0.strftime('%Y-%m-%d')}) not found in features index.")
+                row = df_h.loc[t0, self._features]
+                if pd.isna(row["air_prevu"]):
+                    target_day = t0 + pd.Timedelta(days=h)
+                    raise ValueError(
+                        f"Missing weather forecast emitted on {t0.strftime('%Y-%m-%d')} for target {target_day.strftime('%Y-%m-%d')}. Lancer après l'enregistrement du bulletin de 13:00."
+                    )
+                if row.isna().any():
+                    raise ValueError(f"Missing feature values for horizon {h} at {t0.strftime('%Y-%m-%d')}")
+                rows.append(row)
+
+            self._features_df = pd.DataFrame(rows, index=range(1, self.HORIZON + 1))
+            return self._features_df
+        except Exception as e:
+            raise PredictionError(f"Error building features: {str(e)}")
+
+    # compute daily forecasts and 95% bounds for horizons 1..7
+    def predict_with_confidence_intervals(self) -> pd.DataFrame:
+        try:
+            if self._features_df is None:
+                raise ValueError("Features not built. Call build_features_daily() first.")
+
+            t0 = self._series.last_valid_index()
+            preds_rows = []
+            for h in range(1, self.HORIZON + 1):
+                m = self._trained_models[h - 1]
+                bounds = self._quantile_models[h - 1]
+                feat_row = self._features_df.loc[h, self._features].to_numpy(dtype=float)
+                pred = float(m["intercept"] + np.dot(feat_row, m["coef"]))
+                preds_rows.append({
+                    "horizon": h,
+                    "predicted_date": t0 + pd.Timedelta(days=h),
+                    "pred": pred,
+                    "lower_95": pred + bounds[0],
+                    "upper_95": pred + bounds[1],
+                })
+
+            self._predictions = pd.DataFrame(preds_rows)
+            return self._predictions
+        except Exception as e:
+            raise PredictionError(f"Error during prediction: {str(e)}")
+
+    # convert predictions dataframe to a list of 7 Pred objects
+    def convert_to_prediction_objects(self) -> List[Pred]:
+        try:
+            if self._predictions is None:
+                raise ValueError("Predictions not available. Call predict_with_confidence_intervals() first.")
+
+            t0 = self._series.last_valid_index()
+            prediction_date = t0 + pd.Timedelta(days=1)
+            prediction_objects = []
+
+            for row in self._predictions.itertuples():
+                pred_obj = Pred(
+                    prediction_date=prediction_date.to_pydatetime(),
+                    predicted_date=row.predicted_date.to_pydatetime(),
+                    time_horizon_in_days=row.horizon - 1,
+                    pred=float(row.pred),
+                    lower_bound_95=float(row.lower_95),
+                    upper_bound_95=float(row.upper_95),
+                )
+                prediction_objects.append(pred_obj)
+
+            return prediction_objects
+        except Exception as e:
+            raise PredictionError(f"Error converting predictions to objects: {str(e)}")
+
+    # run the full 4-step prediction workflow
+    def prediction_pipeline(self) -> List[Pred]:
+        try:
+            print("Starting prediction pipeline")
+
+            # step 1: preprocess data
+            print("Step 1/4: Preprocessing data")
+            self.preprocess_data()
+            print("Data preprocessed\n")
+
+            # step 2: build features
+            print("Step 2/4: Building features")
+            self.build_features_daily()
+            print("Features built\n")
+
+            # step 3: predict with bounds
+            print("Step 3/4: Making predictions with CI")
+            self.predict_with_confidence_intervals()
+            print("Predictions made\n")
+
+            # step 4: convert to Pred objects
+            print("Step 4/4: Converting predictions to objects")
+            prediction_objects = self.convert_to_prediction_objects()
+            print("Predictions converted\n")
+
+            print("Prediction pipeline completed successfully")
+            return prediction_objects
+        except Exception as e:
+            raise PredictionError(f"Prediction pipeline execution failed: {str(e)}")
+

@@ -3,8 +3,16 @@ import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
 from unittest.mock import Mock, patch, MagicMock
-from turb_cot_forecast.services.daily.prediction_daily import PredictionDaily, PredictionError
+from dataclasses import asdict
+from turb_cot_forecast.services.daily.prediction_daily import (
+    PredictionDaily,
+    PredictionWaterTempDaily,
+    PredictionError,
+)
 from turb_cot_forecast.schemas.data_pred import Pred
+from turb_cot_forecast.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast.schemas.data_weather import Weather
+from turb_cot_forecast.utils.utils import DAILY_CLEANING
 
 
 class TestPredictionDaily:
@@ -179,3 +187,74 @@ class TestPredictionDaily:
         assert objects[0].pred == 2.8
         assert objects[0].lower_bound_95 == 2.1
         assert objects[0].upper_bound_95 == 3.5
+
+
+class TestPredictionWaterTempDaily:
+    """Test PredictionWaterTempDaily class."""
+
+    def test_journalier_modele_identite(self):
+        t0 = datetime(2025, 7, 14)
+        # varying water temp to avoid flatline
+        water = [
+            WaterTemp(measure_timestamp=t0 - timedelta(days=2), value=20.0),
+            WaterTemp(measure_timestamp=t0 - timedelta(days=1), value=21.0),
+            WaterTemp(measure_timestamp=t0, value=22.0),
+        ]
+        # bulletins emitted on T0 for targets T0+1 to T0+7
+        forecasts = [
+            Weather(
+                precipitation_sum=0.0,
+                surface_temperature_celsius_max=25.0,
+                measure_timestamp=t0 + timedelta(days=h),
+                surface_temperature_celsius_mean=20.0,
+                production_timestamp=t0 + timedelta(hours=13),
+            )
+            for h in range(1, 8)
+        ]
+        # mock identity model: pred = 1.0 * eau_t0
+        modele = {
+            "params": {
+                "cleaning": asdict(DAILY_CLEANING),
+                "horizon": 7,
+                "features": ["air_prevu", "eau_t0", "eau_t0_moins_1", "mois_sin", "mois_cos"],
+            },
+            "models": [{"coef": [0.0, 1.0, 0.0, 0.0, 0.0], "intercept": 0.0} for _ in range(7)],
+            "quantile_models": [[-0.5, 0.5] for _ in range(7)],
+        }
+        predicteur = PredictionWaterTempDaily(
+            params_and_models=modele,
+            water_temp_historic=water,
+            weather_forecast=forecasts,
+        )
+        preds = predicteur.prediction_pipeline()
+        assert len(preds) == 7
+        assert [p.pred for p in preds] == [22.0] * 7
+        assert [p.lower_bound_95 for p in preds] == [21.5] * 7
+        assert [p.upper_bound_95 for p in preds] == [22.5] * 7
+        assert preds[0].prediction_date == t0 + timedelta(days=1)
+        assert [p.time_horizon_in_days for p in preds] == list(range(7))
+
+    def test_journalier_sans_bulletin(self):
+        t0 = datetime(2025, 7, 14)
+        water = [
+            WaterTemp(measure_timestamp=t0 - timedelta(days=1), value=21.0),
+            WaterTemp(measure_timestamp=t0, value=22.0),
+        ]
+        modele = {
+            "params": {
+                "cleaning": asdict(DAILY_CLEANING),
+                "horizon": 7,
+                "features": ["air_prevu", "eau_t0", "eau_t0_moins_1", "mois_sin", "mois_cos"],
+            },
+            "models": [{"coef": [0.0, 1.0, 0.0, 0.0, 0.0], "intercept": 0.0} for _ in range(7)],
+            "quantile_models": [[-0.5, 0.5] for _ in range(7)],
+        }
+        # missing weather forecast for T0
+        predicteur = PredictionWaterTempDaily(
+            params_and_models=modele,
+            water_temp_historic=water,
+            weather_forecast=[],
+        )
+        with pytest.raises(PredictionError):
+            predicteur.prediction_pipeline()
+
