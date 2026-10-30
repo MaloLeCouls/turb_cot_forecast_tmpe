@@ -7,7 +7,7 @@ Script d'évaluation et de génération des graphiques de performance des modèl
 3. Heatmap du profil diurne : variations thermiques (24h x 12 mois).
 
 Usage :
-    python generer_graphiques_modeles.py [--bassin MARNE] [--output-dir ./figures] [--prevteau-dir ../PrevTeau]
+    python generer_graphiques_modeles.py [--bassin MARNE] [--output-dir ./figures] [--labo-dir <chemin>]
 """
 
 from __future__ import annotations
@@ -16,10 +16,24 @@ import argparse
 import sys
 from pathlib import Path
 
-# Résolution des chemins dans le dépôt turb_cot_forecast et vers PrevTeau
+# Résolution des chemins dans le dépôt et localisation du dossier de référence
 DOSSIER_REPO = Path(__file__).resolve().parent
 RACINE_PROJETS = DOSSIER_REPO.parent
-CHEMIN_PREVTEAU_DEFAUT = RACINE_PROJETS / "PrevTeau"
+
+
+def trouver_chemin_labo_defaut() -> Path:
+    """Recherche automatique du dossier labo de référence dans les dossiers voisins."""
+    candidats = [DOSSIER_REPO / "labo", RACINE_PROJETS / "labo"]
+    for d in RACINE_PROJETS.iterdir():
+        if d.is_dir() and (d / "labo" / "reference.py").exists():
+            candidats.append(d / "labo")
+    for c in candidats:
+        if (c / "reference.py").exists():
+            return c
+    return DOSSIER_REPO / "labo"
+
+
+CHEMIN_LABO_DEFAUT = trouver_chemin_labo_defaut()
 
 if str(DOSSIER_REPO) not in sys.path:
     sys.path.insert(0, str(DOSSIER_REPO))
@@ -34,13 +48,12 @@ from turb_cot_forecast.services.daily.build_models_daily import BuildModelsWater
 from turb_cot_forecast.utils.utils import daily_features, hourly_forecast, diurnal_offset
 
 
-def charger_modules_labo(chemin_prevteau: Path):
-    """Charge dynamiquement les utilitaires de données du labo PrevTeau."""
-    chemin_labo = chemin_prevteau / "labo"
-    if not chemin_labo.exists():
+def charger_modules_labo(chemin_labo: Path):
+    """Charge dynamiquement les modules de référence et garde-fous."""
+    if not chemin_labo.exists() or not (chemin_labo / "reference.py").exists():
         raise FileNotFoundError(
-            f"Dossier labo introuvable à {chemin_labo}. "
-            f"Spécifiez son emplacement avec --prevteau-dir."
+            f"Modules de référence introuvables dans {chemin_labo}. "
+            f"Spécifiez son emplacement avec --labo-dir."
         )
     if str(chemin_labo) not in sys.path:
         sys.path.insert(0, str(chemin_labo))
@@ -242,11 +255,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Évalue les modèles TMPE et génère les graphiques.")
     parser.add_argument("--bassin", type=str, default="MARNE", choices=["MARNE", "OISE", "SEINE"], help="Nom du bassin")
     parser.add_argument("--output-dir", type=str, default=None, help="Dossier de sortie pour les graphiques")
-    parser.add_argument("--prevteau-dir", type=str, default=None, help="Chemin vers le dossier PrevTeau (par défaut ../PrevTeau)")
+    parser.add_argument("--labo-dir", type=str, default=None, help="Chemin vers le dossier labo contenant reference.py")
     args = parser.parse_args()
 
-    chemin_prevteau = Path(args.prevteau_dir) if args.prevteau_dir else CHEMIN_PREVTEAU_DEFAUT
-    ref, gf = charger_modules_labo(chemin_prevteau)
+    chemin_labo = Path(args.labo_dir) if args.labo_dir else CHEMIN_LABO_DEFAUT
+    ref, gf = charger_modules_labo(chemin_labo)
 
     if args.output_dir:
         dossier_sortie = Path(args.output_dir)
