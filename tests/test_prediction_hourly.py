@@ -150,7 +150,33 @@ class TestPredictionWaterTempHourly:
         assert preds[0].prediction_date == objets[-1].measure_timestamp + timedelta(hours=1)
         assert [p.time_horizon_in_days for p in preds] == list(range(24))
 
-    def test_horaire_origine_recule(self):
+    def test_horaire_imputation_trou_court(self):
+        objets = self._constant_data()
+        # last point rejected by near-zero check (1h gap <= 5h)
+        objets[-1] = WaterTemp(
+            measure_timestamp=objets[-1].measure_timestamp, value=0.0
+        )
+        cleaning = dataclasses.replace(HOURLY_CLEANING, flatline_min_run=10**6)
+        res = BuildModelsWaterTempHourly(objets, cleaning=cleaning).build_pipeline()
+        predicteur = PredictionWaterTempHourly(res, objets)
+        preds = predicteur.prediction_pipeline()
+        # gap is imputed: predictions start right after the end of input data
+        assert preds[0].prediction_date == objets[-1].measure_timestamp + timedelta(hours=1)
+        assert len(preds) == 24
+
+    def test_horaire_recul_si_trou_trop_long(self):
+        objets = self._constant_data()
+        # 6h gap (exceeds MAX_IMPUTE_GAP_HOURS = 5)
+        for i in range(1, 7):
+            objets[-i] = WaterTemp(measure_timestamp=objets[-i].measure_timestamp, value=0.0)
+        cleaning = dataclasses.replace(HOURLY_CLEANING, flatline_min_run=10**6)
+        res = BuildModelsWaterTempHourly(objets, cleaning=cleaning).build_pipeline()
+        predicteur = PredictionWaterTempHourly(res, objets)
+        preds = predicteur.prediction_pipeline()
+        # no imputation: origin steps back 6 hours
+        assert preds[0].prediction_date == objets[-7].measure_timestamp + timedelta(hours=1)
+
+    def test_horaire_origine_recule_sans_imputation(self):
         objets = self._constant_data()
         # last point rejected by near-zero check
         objets[-1] = WaterTemp(
@@ -158,7 +184,7 @@ class TestPredictionWaterTempHourly:
         )
         cleaning = dataclasses.replace(HOURLY_CLEANING, flatline_min_run=10**6)
         res = BuildModelsWaterTempHourly(objets, cleaning=cleaning).build_pipeline()
-        predicteur = PredictionWaterTempHourly(res, objets)
+        predicteur = PredictionWaterTempHourly(res, objets, max_impute_gap_hours=0)
         preds = predicteur.prediction_pipeline()
         assert preds[0].prediction_date == objets[-2].measure_timestamp + timedelta(hours=1)
 

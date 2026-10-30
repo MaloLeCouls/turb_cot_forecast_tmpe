@@ -7,6 +7,7 @@
 - [Key Concepts](#key-concepts)
 - [Daily Mode](#daily-mode)
 - [Hourly Mode](#hourly-mode)
+- [Température de l'eau (TMPE)](#température-de-leau-tmpe)
 
 ---
 
@@ -439,3 +440,50 @@ prediction_objects = predictor.prediction_pipeline()
 # prediction_objects: List of 24 Pred objects
 print(pd.DataFrame(prediction_objects))
 ```
+
+---
+
+## Température de l'eau (TMPE)
+
+Ce module fournit la prévision de la température de l'eau aux résolutions horaire (H+1 à H+24) et journalière (J+1 à J+7).
+
+### Points d'entrée
+
+- **Horaire - Entraînement** : `turb_cot_forecast.services.hourly.build_models_hourly.BuildModelsWaterTempHourly.build_pipeline()`
+- **Horaire - Prédiction** : `turb_cot_forecast.services.hourly.prediction_hourly.PredictionWaterTempHourly.prediction_pipeline()`
+- **Journalier - Entraînement** : `turb_cot_forecast.services.daily.build_models_daily.BuildModelsWaterTempDaily.build_pipeline()`
+- **Journalier - Prédiction** : `turb_cot_forecast.services.daily.prediction_daily.PredictionWaterTempDaily.prediction_pipeline()`
+
+### Contrat d'interface
+
+| | Horaire | Journalier |
+|---|---|---|
+| **Entrées obligatoires** | `water_temp_historic` | `water_temp_historic`, `weather_forecast` |
+| **Champs Weather requis** | — | `surface_temperature_celsius_mean`, `production_timestamp` |
+| **Profondeur (inférence)** | ≥ 1 valeur valide (conseillé : 48 h) | T0 et T0−1 + bulletin émis le jour T0 |
+| **Profondeur (entraînement)** | ≥ 1 an (12 mois du profil) | ≥ 1 an de bulletins archivés |
+| **Fréquence** | Toutes les heures | 1×/jour, après le bulletin de 13:00 (~14:15) |
+| **Sortie** | 24 `Pred` (sérialisables via `preds_to_json`) | 7 `Pred` (sérialisables via `preds_to_json`) |
+| **Contrôle de la donnée**<br>(rejet → NaN, aucun comblement) | Hors plage [0,5 ; 50] °C, quasi-zéro (< 0,5 °C), pics (Hampel 0,5 °C sur 7 h, pic isolé 0,35 °C), capteur figé ≥ 48 h | Hors plage [0,5 ; 50] °C, quasi-zéro (< 0,5 °C), capteur figé ≥ 5 jours |
+| **Paramètres** | `cleaning` (`WaterTempCleaning`), `horizon`, `train_cut` | `cleaning` (`WaterTempCleaning`), `horizon` |
+| **Sauvegarde du modèle** | Dictionnaire JSON (sérialisation native sans pickle) | Dictionnaire JSON (sérialisation native sans pickle) |
+
+**Tags de référence (bassin Marne)** :
+- Eau horaire : `NEUILP124-PE-TMPE-I-H-O`
+- Eau journalière : `NEUILPEB-PP010-TMPE-I-J-MOY-V`
+- Météo : bulletins Paris-Montsouris (`surface_temperature_celsius_mean`)
+
+### Exemple de sortie JSON
+
+```json
+{"prediction_date": "2025-07-15T09:00:00", "predicted_date": "2025-07-15T09:00:00", "time_horizon_in_days": 0, "pred": 23.567, "lower_bound_95": 23.473, "upper_bound_95": 23.660}
+```
+
+### Questions ouvertes à la DNSI
+
+1. **Fuseau horaire (UTC ou heure de Paris)** : Les horodatages livrés seront-ils en UTC ou en heure locale de Paris ? (Ex. trous mesurés le 31/03/2024 à 02:00 et 03:00 lors du passage à l'heure d'été, et doublon d'octobre).
+2. **Couverture des valeurs horaires** : Une valeur horaire `HH:00` couvre-t-elle l'intervalle suivant `[HH:00, HH+1:00[` ou précédent `]HH-1:00, HH:00]` ? S'agit-il d'une moyenne horaire intégrée ou d'une mesure instantanée ?
+3. **Période des moyennes journalières** : La journée d'une moyenne journalière porte-t-elle sur le jour calendaire de Paris ou sur le jour UTC ?
+4. **Politique de comblement en amont** : La DNSI applique-t-elle un comblement sur les séries brutes ? Une recopie de la dernière valeur observée fabrique des plateaux artificiels que le filtre anti-capteur figé rejette en NaN.
+5. **Délai de disponibilité de la moyenne journalière validée (`-V`)** : Sous quel délai après minuit la moyenne validée est-elle accessible ? Le modèle journalier requiert la valeur de T0 pour prévoir l'échéance T0+1 à T0+7.
+6. **Archivage et traçabilité des bulletins météo** : Les bulletins de prévision météo sont-ils archivés avec leur horodatage réel d'émission (`production_timestamp`) ? Cette métadonnée conditionne l'entraînement sans biais temporel (rétrospection stricte sur le dernier bulletin disponible à 13:00).

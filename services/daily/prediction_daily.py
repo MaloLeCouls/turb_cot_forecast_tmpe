@@ -428,6 +428,7 @@ class PredictionWaterTempDaily:
     """Class for making daily water temperature predictions."""
 
     HORIZON = 7
+    MAX_IMPUTE_GAP_DAYS = 1
 
     # store model dict and input data
     def __init__(
@@ -435,6 +436,7 @@ class PredictionWaterTempDaily:
         params_and_models: dict,
         water_temp_historic: List[WaterTemp],
         weather_forecast: List[Weather],
+        max_impute_gap_days: int = MAX_IMPUTE_GAP_DAYS,
     ):
         self._params_and_models = params_and_models
         self._model_params = params_and_models.get("params", {})
@@ -445,6 +447,7 @@ class PredictionWaterTempDaily:
         )
         self._water_temp_historic = water_temp_historic or []
         self._weather_forecast = weather_forecast or []
+        self.max_impute_gap_days = max_impute_gap_days
         # empty attributes filled during prediction
         self._series = None
         self._bulletins = None
@@ -472,10 +475,18 @@ class PredictionWaterTempDaily:
             if t0 is None:
                 raise ValueError("No valid water temperature data after cleaning")
 
-            # check that yesterday value exists
+            # impute T0 if missing at the end of the input series within max_impute_gap_days
+            last_day = clean_series.index[-1]
+            gap_days = int((last_day - t0) / pd.Timedelta(days=1))
+            if 0 < gap_days <= self.max_impute_gap_days:
+                clean_series.loc[last_day] = clean_series.loc[t0]
+                t0 = last_day
+
+            # impute T0 - 1 if missing with neutral inertia (T(T0-1) = T(T0))
             t_minus_1 = t0 - pd.Timedelta(days=1)
             if t_minus_1 not in clean_series.index or pd.isna(clean_series.loc[t_minus_1]):
-                raise ValueError(f"Missing T(T0 - 1) at {t_minus_1.strftime('%Y-%m-%d')}")
+                clean_series.loc[t_minus_1] = clean_series.loc[t0]
+                clean_series = clean_series.sort_index()
 
             # read weather bulletins
             bulletins = bulletins_to_series(self._weather_forecast)
@@ -488,25 +499,43 @@ class PredictionWaterTempDaily:
     # extract T0 feature row for each horizon
     def build_features_daily(self) -> pd.DataFrame:
         try:
+            # check that preprocessing was executed
             if self._series is None or self._bulletins is None:
                 raise ValueError("Data not preprocessed. Call preprocess_data() first.")
 
+            # reference date T0 is the last valid water measurement date
             t0 = self._series.last_valid_index()
             rows = []
+
+            # compute features for each forecast horizon (h = 1 to 7 days)
             for h in range(1, self.HORIZON + 1):
+                # compute the 5 features table for horizon h
                 df_h = daily_features(self._series, self._bulletins, horizon=h)
                 if t0 not in df_h.index:
                     raise ValueError(f"T0 ({t0.strftime('%Y-%m-%d')}) not found in features index.")
+
+                # extract the 5 predictive features at T0
                 row = df_h.loc[t0, self._features]
+
+                # check that the 13:00 weather forecast contains the target day T0 + h
                 if pd.isna(row["air_prevu"]):
                     target_day = t0 + pd.Timedelta(days=h)
-                    raise ValueError(
-                        f"Missing weather forecast emitted on {t0.strftime('%Y-%m-%d')} for target {target_day.strftime('%Y-%m-%d')}. Lancer après l'enregistrement du bulletin de 13:00."
-                    )
+                    # fallback: check if previous bulletin (yesterday) covers target
+                    yesterday = t0 - pd.Timedelta(days=1)
+                    if (yesterday, target_day) in self._bulletins.index and pd.notna(self._bulletins.loc[(yesterday, target_day)]):
+                        row["air_prevu"] = float(self._bulletins.loc[(yesterday, target_day)])
+                    else:
+                        raise ValueError(
+                            f"Missing weather forecast emitted on {t0.strftime('%Y-%m-%d')} for target {target_day.strftime('%Y-%m-%d')}. Lancer après l'enregistrement du bulletin de 13:00."
+                        )
+
+                # check that no feature value is NaN
                 if row.isna().any():
                     raise ValueError(f"Missing feature values for horizon {h} at {t0.strftime('%Y-%m-%d')}")
+
                 rows.append(row)
 
+            # store the 7-row dataframe indexed by horizon 1..7
             self._features_df = pd.DataFrame(rows, index=range(1, self.HORIZON + 1))
             return self._features_df
         except Exception as e:

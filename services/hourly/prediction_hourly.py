@@ -320,14 +320,21 @@ class PredictionWaterTempHourly:
     """Class for making hourly water temperature predictions from a trained model dict."""
 
     HORIZON = 24
+    MAX_IMPUTE_GAP_HOURS = 5
 
     # store model dict and input data
-    def __init__(self, params_and_models: dict, water_temp_historic: List[WaterTemp]):
+    def __init__(
+        self,
+        params_and_models: dict,
+        water_temp_historic: List[WaterTemp],
+        max_impute_gap_hours: int = MAX_IMPUTE_GAP_HOURS,
+    ):
         self._params_and_models = params_and_models
         self._model_params = params_and_models.get("params", {})
         self._trained_models = params_and_models.get("models", {})
         self._quantile_models = params_and_models.get("quantile_models")
         self._water_temp_historic = water_temp_historic or []
+        self.max_impute_gap_hours = max_impute_gap_hours
         # empty attributes filled during prediction
         self._series = None
         self._predictions = None
@@ -362,6 +369,18 @@ class PredictionWaterTempHourly:
 
             # load profile as numpy array
             profile = np.asarray(self._trained_models["diurnal_profile"], dtype=float)
+
+            # impute trailing gap if within max_impute_gap_hours
+            last_timestamp = self._series.index[-1]
+            gap_hours = int((last_timestamp - origin) / pd.Timedelta(hours=1))
+            if 0 < gap_hours <= self.max_impute_gap_hours:
+                missing_range = pd.date_range(origin + pd.Timedelta(hours=1), last_timestamp, freq="h")
+                for target_dt in missing_range:
+                    h_step = int((target_dt - origin) / pd.Timedelta(hours=1))
+                    val = float(hourly_forecast(self._series, profile, pd.DatetimeIndex([origin]), h_step)[0])
+                    self._series.loc[target_dt] = val
+                origin = last_timestamp
+
             origins = pd.DatetimeIndex([origin])
 
             rows = []
