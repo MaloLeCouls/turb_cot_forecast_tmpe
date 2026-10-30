@@ -98,7 +98,7 @@ def evaluer_et_tracer_horaire(bassin: str, dossier_sortie: Path, ref, gf) -> dic
         [m + h for m, h in zip(maes, ci_highs)],
         color="#0055A5",
         alpha=0.15,
-        label="Corridor résiduel 95 %",
+        label="Intervale de 95 %",
     )
 
     # Lignes repères (H+24, H+36, H+48)
@@ -178,7 +178,7 @@ def evaluer_et_tracer_journalier(bassin: str, dossier_sortie: Path, ref, gf) -> 
         [m + h for m, h in zip(maes, ci_highs)],
         color="#D9534F",
         alpha=0.15,
-        label="Corridor résiduel 95 %",
+        label="Intervale de 95 %",
     )
 
     ax.set_title(f"Performance du Modèle Journalier TMPE - {bassin} (J+1 à J+7)", fontsize=13, fontweight="bold", pad=12)
@@ -281,7 +281,7 @@ def main() -> None:
         print(f"    J+{j}   : MAE = {mae:.3f} °C | IC 95 % = [{low:+.3f} °C, {high:+.3f} °C]")
 
     print("-------------------------------------------------------\n")
-    print(f"Tous les graphiques ont été générés avec succès dans : {dossier_sortie}\n")
+    print(f"Tous les graphiques ont été générés dans : {dossier_sortie}\n")
 
 
 if __name__ == "__main__":

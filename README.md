@@ -1,4 +1,4 @@
-# Turbidity and COT Forecasting Package - User Guide
+# Turbidity, COT and Water Temperature (TMPE) Forecasting Package - User Guide
 
 ## Table of Contents
 
@@ -13,7 +13,7 @@
 
 ## Introduction
 
-This Python package enables prediction of turbidity (TURB) and total organic carbon (COT) at two different time steps:
+This Python package enables prediction of turbidity (TURB), total organic carbon (COT), and water temperature (TMPE) at two different time steps:
 
 - **Daily Mode**: Predictions over 7 days (horizon = 7 days)
 - **Hourly Mode**: Predictions over 24 hours (horizon = 24 hours)
