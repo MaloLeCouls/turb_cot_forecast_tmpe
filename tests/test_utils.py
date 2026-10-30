@@ -1,8 +1,10 @@
 import dataclasses
 from datetime import datetime
+import json
 import pytest
 import pandas as pd
 import numpy as np
+from turb_cot_forecast.schemas.data_pred import Pred
 from turb_cot_forecast.schemas.data_water_temp import WaterTemp
 from turb_cot_forecast.schemas.data_weather import Weather
 from turb_cot_forecast.utils.utils import (
@@ -26,6 +28,7 @@ from turb_cot_forecast.utils.utils import (
     residual_bounds,
     bulletins_to_series,
     daily_features,
+    preds_to_json,
 )
 
 
@@ -649,4 +652,29 @@ class TestWaterTempDaily:
         row = features.loc["2025-07-14"].to_numpy()
         expected = [21.4, 21.0, 20.0, 0.0, -1.0]
         assert row == pytest.approx(expected, abs=1e-9)
+
+    def test_preds_to_json(self):
+        p1 = Pred(
+            prediction_date=datetime(2025, 7, 15, 9, 0),
+            predicted_date=datetime(2025, 7, 15, 9, 0),
+            time_horizon_in_days=0,
+            pred=23.5,
+            lower_bound_95=22.8,
+            upper_bound_95=24.2,
+        )
+        p2 = Pred(
+            prediction_date=datetime(2025, 7, 15, 9, 0),
+            predicted_date=datetime(2025, 7, 15, 10, 0),
+            time_horizon_in_days=0,
+            pred=23.7,
+            lower_bound_95=23.0,
+            upper_bound_95=24.4,
+        )
+        res = preds_to_json([p1, p2])
+        data = json.loads(res)
+        assert len(data) == 2
+        assert data[0]["prediction_date"] == "2025-07-15T09:00:00"
+        assert data[0]["pred"] == 23.5
+        assert data[1]["predicted_date"] == "2025-07-15T10:00:00"
+
 

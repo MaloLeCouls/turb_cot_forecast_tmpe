@@ -1,3 +1,4 @@
+import json
 import pandas as pd
 import numpy as np
 from lightgbm import LGBMRegressor
@@ -5,7 +6,8 @@ import optuna
 from typing import List
 from turb_cot_forecast.schemas.data_water_temp import WaterTemp
 from turb_cot_forecast.schemas.data_weather import Weather
-from dataclasses import dataclass
+from turb_cot_forecast.schemas.data_pred import Pred
+from dataclasses import asdict, dataclass
 from sklearn.multioutput import MultiOutputRegressor
 from sklearn.metrics import mean_absolute_error
 
@@ -617,4 +619,10 @@ def daily_features(water: pd.Series, bulletins: pd.Series, horizon: int) -> pd.D
         },
         index=t0,
     )
+
+
+# serialize list of predictions to json string
+def preds_to_json(preds: List[Pred]) -> str:
+    return json.dumps([asdict(p) for p in preds], default=lambda d: d.isoformat())
+
 
