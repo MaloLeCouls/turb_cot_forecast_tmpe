@@ -573,35 +573,44 @@ def residual_bounds(residuals, quantiles=(0.025, 0.975)) -> List[float]:
     return [float(low), float(high)]
 
 
-# convert Weather forecast objects to a series indexed by (emission, target) date
+# convert Weather forecast objects to a series indexed by (emission, target) date or target date
 def bulletins_to_series(forecasts: List[Weather]) -> pd.Series:
-    # keep only forecasts with production timestamp and mean temperature
-    valid = [
+    # 1. Forecasts with production timestamp (Météo-France bulletins mode)
+    with_prod = [
         f
         for f in forecasts
         if f.production_timestamp is not None
         and f.surface_temperature_celsius_mean is not None
     ]
+    if with_prod:
+        df = pd.DataFrame(
+            {
+                "production": [f.production_timestamp for f in with_prod],
+                "emission": [pd.Timestamp(f.production_timestamp).normalize() for f in with_prod],
+                "cible": [pd.Timestamp(f.measure_timestamp).normalize() for f in with_prod],
+                "temp": [float(f.surface_temperature_celsius_mean) for f in with_prod],
+            }
+        )
+        df = df.sort_values("production")
+        df = df.drop_duplicates(["emission", "cible"], keep="last")
+        return df.set_index(["emission", "cible"])["temp"].astype(float)
+
+    # 2. Observed real weather or oracle forecasts (without production timestamp)
+    valid = [f for f in forecasts if f.surface_temperature_celsius_mean is not None]
     if not valid:
         return pd.Series(
             dtype=float,
             index=pd.MultiIndex.from_tuples([], names=["emission", "cible"]),
         )
 
-    # extract emission date, target date and predicted temperature
     df = pd.DataFrame(
         {
-            "production": [f.production_timestamp for f in valid],
-            "emission": [pd.Timestamp(f.production_timestamp).normalize() for f in valid],
             "cible": [pd.Timestamp(f.measure_timestamp).normalize() for f in valid],
             "temp": [float(f.surface_temperature_celsius_mean) for f in valid],
         }
     )
-
-    # sort by production timestamp and keep the latest forecast for each (emission, target)
-    df = df.sort_values("production")
-    df = df.drop_duplicates(["emission", "cible"], keep="last")
-    return df.set_index(["emission", "cible"])["temp"].astype(float)
+    df = df.sort_values("cible").drop_duplicates("cible", keep="last")
+    return df.set_index("cible")["temp"].astype(float)
 
 
 # build the 5 daily feature columns for target horizon
@@ -609,9 +618,13 @@ def daily_features(water: pd.Series, bulletins: pd.Series, horizon: int) -> pd.D
     t0 = water.index
     cible = t0 + pd.Timedelta(days=horizon)
     mois = cible.month - 1
+    if isinstance(bulletins.index, pd.MultiIndex):
+        air_prevu = bulletins.reindex(pd.MultiIndex.from_arrays([t0, cible])).to_numpy()
+    else:
+        air_prevu = bulletins.reindex(cible).to_numpy()
     return pd.DataFrame(
         {
-            "air_prevu": bulletins.reindex(pd.MultiIndex.from_arrays([t0, cible])).to_numpy(),
+            "air_prevu": air_prevu,
             "eau_t0": water.to_numpy(),
             "eau_t0_moins_1": water.shift(1).to_numpy(),
             "mois_sin": np.sin(2 * np.pi * mois / 12),

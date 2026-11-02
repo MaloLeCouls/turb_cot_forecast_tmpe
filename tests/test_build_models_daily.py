@@ -613,9 +613,59 @@ class TestBuildModelsWaterTempDaily:
 
         assert len(res["models"]) == 7
         assert len(res["quantile_models"]) == 7
+        # check presence of StandardScaler parameters for interpretability
+        for m in res["models"]:
+            assert "scaler_mean" in m
+            assert "scaler_scale" in m
+            assert len(m["scaler_mean"]) == len(builder.FEATURES)
+            assert len(m["scaler_scale"]) == len(builder.FEATURES)
+            assert "coef" in m
+            assert "intercept" in m
+
         # check JSON serialization
         json_str = json.dumps(res)
         assert isinstance(json_str, str)
         loaded = json.loads(json_str)
         assert len(loaded["models"]) == 7
+        assert "scaler_mean" in loaded["models"][0]
+        assert "scaler_scale" in loaded["models"][0]
+
+    def test_journalier_save_and_load_json(self, tmp_path):
+        t0 = datetime(2025, 1, 1)
+        water = [
+            WaterTemp(
+                measure_timestamp=t0 + timedelta(days=i),
+                value=float(10.0 + 0.1 * i + 0.3 * np.sin(i)),
+            )
+            for i in range(60)
+        ]
+        forecasts = []
+        for i in range(60):
+            emission = t0 + timedelta(days=i, hours=13)
+            for target_offset in range(1, 9):
+                target_date = t0 + timedelta(days=i + target_offset)
+                forecasts.append(
+                    Weather(
+                        precipitation_sum=0.0,
+                        surface_temperature_celsius_max=15.0,
+                        measure_timestamp=target_date,
+                        surface_temperature_celsius_mean=float(12.0 + 0.2 * np.cos(i)),
+                        production_timestamp=emission,
+                    )
+                )
+
+        builder = BuildModelsWaterTempDaily(
+            water_temp_historic=water,
+            weather_forecast_historic=forecasts,
+            horizon=7,
+        )
+        model_file = tmp_path / "sub" / "model_daily.json"
+        res = builder.build_pipeline(output_path=model_file)
+        assert model_file.exists()
+
+        loaded = BuildModelsWaterTempDaily.load_from_json(model_file)
+        assert loaded["params"]["horizon"] == 7
+        assert len(loaded["models"]) == 7
+        assert "scaler_mean" in loaded["models"][0]
+        assert "scaler_scale" in loaded["models"][0]
 

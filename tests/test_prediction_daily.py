@@ -365,3 +365,45 @@ class TestPredictionWaterTempDaily:
         with pytest.raises(PredictionError):
             predicteur.prediction_pipeline()
 
+    def test_journalier_modele_standard_scaled(self):
+        t0 = datetime(2025, 7, 14)
+        water = [
+            WaterTemp(measure_timestamp=t0 - timedelta(days=2), value=20.0),
+            WaterTemp(measure_timestamp=t0 - timedelta(days=1), value=21.0),
+            WaterTemp(measure_timestamp=t0, value=22.0),
+        ]
+        forecasts = [
+            Weather(
+                precipitation_sum=0.0,
+                surface_temperature_celsius_max=25.0,
+                measure_timestamp=t0 + timedelta(days=h),
+                surface_temperature_celsius_mean=20.0,
+                production_timestamp=t0 + timedelta(hours=13),
+            )
+            for h in range(1, 8)
+        ]
+        # At T0, eau_t0 = 22.0. If mean = 20.0 and scale = 2.0, (22.0 - 20.0)/2.0 = 1.0.
+        # With coef = 1.5 and intercept = 10.0, pred = 10.0 + 1.5 * 1.0 = 11.5.
+        modele = {
+            "params": {
+                "cleaning": asdict(DAILY_CLEANING),
+                "horizon": 7,
+                "features": ["air_prevu", "eau_t0", "eau_t0_moins_1", "mois_sin", "mois_cos"],
+            },
+            "models": [{
+                "coef": [0.0, 1.5, 0.0, 0.0, 0.0],
+                "intercept": 10.0,
+                "scaler_mean": [15.0, 20.0, 20.0, 0.0, 0.0],
+                "scaler_scale": [5.0, 2.0, 2.0, 1.0, 1.0],
+            } for _ in range(7)],
+            "quantile_models": [[-0.5, 0.5] for _ in range(7)],
+        }
+        predicteur = PredictionWaterTempDaily(
+            params_and_models=modele,
+            water_temp_historic=water,
+            weather_forecast=forecasts,
+        )
+        preds = predicteur.prediction_pipeline()
+        assert len(preds) == 7
+        assert np.isclose(preds[0].pred, 11.5)
+

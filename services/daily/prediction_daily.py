@@ -517,16 +517,23 @@ class PredictionWaterTempDaily:
                 # extract the 5 predictive features at T0
                 row = df_h.loc[t0, self._features]
 
-                # check that the 13:00 weather forecast contains the target day T0 + h
+                # check that the weather forecast contains the target day T0 + h
                 if pd.isna(row["air_prevu"]):
                     target_day = t0 + pd.Timedelta(days=h)
                     # fallback: check if previous bulletin (yesterday) covers target
                     yesterday = t0 - pd.Timedelta(days=1)
-                    if (yesterday, target_day) in self._bulletins.index and pd.notna(self._bulletins.loc[(yesterday, target_day)]):
-                        row["air_prevu"] = float(self._bulletins.loc[(yesterday, target_day)])
+                    if isinstance(self._bulletins.index, pd.MultiIndex):
+                        if (yesterday, target_day) in self._bulletins.index and pd.notna(self._bulletins.loc[(yesterday, target_day)]):
+                            row["air_prevu"] = float(self._bulletins.loc[(yesterday, target_day)])
+                        else:
+                            raise ValueError(
+                                f"Missing weather forecast emitted on {t0.strftime('%Y-%m-%d')} for target {target_day.strftime('%Y-%m-%d')}. Lancer après l'enregistrement du bulletin de 13:00."
+                            )
+                    elif target_day in self._bulletins.index and pd.notna(self._bulletins.loc[target_day]):
+                        row["air_prevu"] = float(self._bulletins.loc[target_day])
                     else:
                         raise ValueError(
-                            f"Missing weather forecast emitted on {t0.strftime('%Y-%m-%d')} for target {target_day.strftime('%Y-%m-%d')}. Lancer après l'enregistrement du bulletin de 13:00."
+                            f"Missing weather observation/forecast for target {target_day.strftime('%Y-%m-%d')}."
                         )
 
                 # check that no feature value is NaN
@@ -553,7 +560,11 @@ class PredictionWaterTempDaily:
                 m = self._trained_models[h - 1]
                 bounds = self._quantile_models[h - 1]
                 feat_row = self._features_df.loc[h, self._features].to_numpy(dtype=float)
-                pred = float(m["intercept"] + np.dot(feat_row, m["coef"]))
+                if "scaler_mean" in m and "scaler_scale" in m:
+                    feat_row_scaled = (feat_row - np.array(m["scaler_mean"], dtype=float)) / np.array(m["scaler_scale"], dtype=float)
+                else:
+                    feat_row_scaled = feat_row
+                pred = float(m["intercept"] + np.dot(feat_row_scaled, m["coef"]))
                 preds_rows.append({
                     "horizon": h,
                     "predicted_date": t0 + pd.Timedelta(days=h),

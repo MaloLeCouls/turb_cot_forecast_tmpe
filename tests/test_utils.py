@@ -638,6 +638,33 @@ class TestWaterTempDaily:
         assert len(serie) == 1
         assert serie.loc[(pd.Timestamp("2025-07-14"), pd.Timestamp("2025-07-15"))] == 21.4
 
+    def test_bulletins_meteo_reelle(self):
+        # real observed weather series without production_timestamp
+        w1 = Weather(
+            precipitation_sum=0.0,
+            surface_temperature_celsius_max=25.0,
+            measure_timestamp=datetime(2025, 7, 14),
+            surface_temperature_celsius_mean=20.5,
+        )
+        w2 = Weather(
+            precipitation_sum=0.0,
+            surface_temperature_celsius_max=26.0,
+            measure_timestamp=datetime(2025, 7, 15),
+            surface_temperature_celsius_mean=21.4,
+        )
+        serie = bulletins_to_series([w1, w2])
+        assert len(serie) == 2
+        assert isinstance(serie.index, pd.DatetimeIndex)
+        assert serie.loc[pd.Timestamp("2025-07-15")] == 21.4
+
+        # test daily_features with real weather series
+        index = pd.date_range("2025-07-13", "2025-07-14", freq="D")
+        water = pd.Series([20.0, 21.0], index=index)
+        features = daily_features(water, serie, horizon=1)
+        row = features.loc["2025-07-14"].to_numpy()
+        expected = [21.4, 21.0, 20.0, 0.0, -1.0]
+        assert row == pytest.approx(expected, abs=1e-9)
+
     def test_daily_features_ligne(self):
         index = pd.date_range("2025-07-13", "2025-07-14", freq="D")
         water = pd.Series([20.0, 21.0], index=index)

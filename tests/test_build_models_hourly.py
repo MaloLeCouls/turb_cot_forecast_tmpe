@@ -95,3 +95,20 @@ class TestBuildModelsWaterTempHourly:
         assert res["models"]["diurnal_profile"] == [[0.0] * 12 for _ in range(24)]
         assert res["quantile_models"] == [[0.0, 0.0] for _ in range(24)]
 
+    def test_horaire_save_and_load_json(self, tmp_path):
+        t0 = datetime(2025, 1, 1, 0, 0)
+        objets = [
+            WaterTemp(measure_timestamp=t0 + timedelta(hours=i), value=12.0)
+            for i in range(72)
+        ]
+        cleaning = dataclasses.replace(HOURLY_CLEANING, flatline_min_run=10**6)
+        builder = BuildModelsWaterTempHourly(objets, cleaning=cleaning)
+        model_file = tmp_path / "model_hourly.json"
+        res = builder.build_pipeline(output_path=model_file)
+
+        assert model_file.exists()
+        loaded = BuildModelsWaterTempHourly.load_from_json(model_file)
+        assert loaded["params"]["horizon"] == 24
+        assert "diurnal_profile" in loaded["models"]
+        assert len(loaded["quantile_models"]) == 24
+

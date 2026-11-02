@@ -2,12 +2,14 @@ import pandas as pd
 import numpy as np
 import json
 from pathlib import Path
-from typing import Dict, Tuple, Optional, List
+from typing import Dict, Tuple, Optional, List, Union
 from dataclasses import asdict
 import pickle
 from lightgbm import LGBMRegressor
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.linear_model import LinearRegression
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from turb_cot_forecast.utils.utils import (
     DAILY_CLEANING,
     WaterTempCleaning,
@@ -507,16 +509,24 @@ class BuildModelsWaterTempDaily:
         except Exception as e:
             raise ModelBuildingError(f"Error during data extraction: {str(e)}")
 
-    # fit one linear regression per horizon and extract weights
+    # fit one linear regression per horizon with StandardScaler pipeline and extract weights
     def train_models(self, tables: Dict[int, pd.DataFrame]) -> List[Dict]:
         try:
             models = []
             for h in range(1, self.horizon + 1):
                 table = tables[h]
-                reg = LinearRegression().fit(table[self.FEATURES], table["y"])
+                pipe = Pipeline([
+                    ("scaler", StandardScaler()),
+                    ("regressor", LinearRegression()),
+                ])
+                pipe.fit(table[self.FEATURES], table["y"])
+                scaler = pipe.named_steps["scaler"]
+                reg = pipe.named_steps["regressor"]
                 models.append({
                     "coef": [float(c) for c in reg.coef_],
                     "intercept": float(reg.intercept_),
+                    "scaler_mean": [float(m) for m in scaler.mean_],
+                    "scaler_scale": [float(s) for s in scaler.scale_],
                 })
             self._models = models
             return models
@@ -530,7 +540,10 @@ class BuildModelsWaterTempDaily:
             for h in range(1, self.horizon + 1):
                 table = tables[h]
                 m = models[h - 1]
-                y_pred = m["intercept"] + np.dot(table[self.FEATURES].to_numpy(dtype=float), m["coef"])
+                feat = table[self.FEATURES].to_numpy(dtype=float)
+                if "scaler_mean" in m and "scaler_scale" in m:
+                    feat = (feat - np.array(m["scaler_mean"], dtype=float)) / np.array(m["scaler_scale"], dtype=float)
+                y_pred = m["intercept"] + np.dot(feat, m["coef"])
                 residuals = table["y"].to_numpy(dtype=float) - y_pred
                 bounds.append(residual_bounds(residuals, self.QUANTILES))
             self._quantile_models = bounds
@@ -538,8 +551,31 @@ class BuildModelsWaterTempDaily:
         except Exception as e:
             raise ModelBuildingError(f"Error during bounds fitting: {str(e)}")
 
+    def save_to_json(self, output_path: Union[str, Path], model_dict: Optional[Dict] = None) -> Path:
+        """Save trained models and parameters to a JSON file."""
+        path = Path(output_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = model_dict or {
+            "params": {
+                "cleaning": asdict(self.cleaning),
+                "horizon": self.horizon,
+                "features": self.FEATURES,
+            },
+            "models": self._models,
+            "quantile_models": self._quantile_models,
+        }
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        return path
+
+    @staticmethod
+    def load_from_json(filepath: Union[str, Path]) -> Dict:
+        """Load trained models and parameters from a JSON file."""
+        with open(filepath, "r", encoding="utf-8") as f:
+            return json.load(f)
+
     # run all 3 training steps and return model dict
-    def build_pipeline(self) -> Dict:
+    def build_pipeline(self, output_path: Optional[Union[str, Path]] = None) -> Dict:
         try:
             print("Starting model building pipeline")
 
@@ -559,7 +595,7 @@ class BuildModelsWaterTempDaily:
             print("Confidence bounds fitted successfully\n")
 
             print("Pipeline completed successfully!")
-            return {
+            res = {
                 "params": {
                     "cleaning": asdict(self.cleaning),
                     "horizon": self.horizon,
@@ -568,6 +604,9 @@ class BuildModelsWaterTempDaily:
                 "models": models,
                 "quantile_models": bounds,
             }
+            if output_path is not None:
+                self.save_to_json(output_path, res)
+            return res
         except Exception as e:
             raise ModelBuildingError(f"Pipeline execution failed: {str(e)}")
 

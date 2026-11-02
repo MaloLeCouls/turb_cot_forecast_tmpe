@@ -1,0 +1,17 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Data directory (exclude heavy extracted JSONs except the example runner)
+data_json/*
+!data_json/exemple_run_json.py
+
+# Miscellaneous
+figures/
+remarques.txt

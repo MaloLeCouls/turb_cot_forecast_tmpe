@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 import json
 from pathlib import Path
-from typing import Dict, Tuple, Optional, List
+from typing import Dict, Tuple, Optional, List, Union
 import pickle
 from lightgbm import LGBMRegressor
 from dataclasses import asdict
@@ -499,8 +499,29 @@ class BuildModelsWaterTempHourly:
         except Exception as e:
             raise ModelBuildingError(f"Error during bounds fitting: {str(e)}")
 
+    def save_to_json(self, output_path: Union[str, Path], model_dict: Optional[Dict] = None) -> Path:
+        """Save trained diurnal profile and parameters to a JSON file."""
+        path = Path(output_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = model_dict or {
+            "params": {"cleaning": asdict(self.cleaning), "horizon": int(self.horizon)},
+            "models": {
+                "diurnal_profile": self._profile.tolist() if isinstance(self._profile, np.ndarray) else self._profile
+            },
+            "quantile_models": self._quantile_models,
+        }
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        return path
+
+    @staticmethod
+    def load_from_json(filepath: Union[str, Path]) -> Dict:
+        """Load trained diurnal profile and parameters from a JSON file."""
+        with open(filepath, "r", encoding="utf-8") as f:
+            return json.load(f)
+
     # run all 3 training steps and return model dict
-    def build_pipeline(self) -> Dict:
+    def build_pipeline(self, output_path: Optional[Union[str, Path]] = None) -> Dict:
         try:
             print("Starting model building pipeline")
 
@@ -522,10 +543,13 @@ class BuildModelsWaterTempHourly:
             print("Pipeline completed successfully!")
 
             # return params, profile and bounds
-            return {
+            res = {
                 "params": {"cleaning": asdict(self.cleaning), "horizon": int(self.horizon)},
                 "models": {"diurnal_profile": profile.tolist()},
                 "quantile_models": bounds,
             }
+            if output_path is not None:
+                self.save_to_json(output_path, res)
+            return res
         except Exception as e:
             raise ModelBuildingError(f"Pipeline execution failed: {str(e)}")
