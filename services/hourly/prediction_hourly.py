@@ -452,3 +452,5 @@ class PredictionWaterTempHourly:
             return prediction_objects
         except Exception as e:
             raise PredictionError(f"Prediction pipeline execution failed: {str(e)}")
+
+

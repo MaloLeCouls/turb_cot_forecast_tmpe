@@ -499,16 +499,39 @@ def flag_flatline(series: pd.Series, min_run: int) -> pd.Series:
 
 
 # run all cleaning rules in order and replace bad values with NaN
-def clean_water_temp(series: pd.Series, cleaning: WaterTempCleaning) -> pd.Series:
+def clean_water_temp(series: pd.Series, cleaning: WaterTempCleaning, verbose: bool = True) -> pd.Series:
+    unit = "h" if cleaning.spike_guard else "j"
+
     # step 1: remove out-of-range values
-    series = series.mask(flag_out_of_range(series, cleaning.min_c, cleaning.max_c))
+    mask_range = flag_out_of_range(series, cleaning.min_c, cleaning.max_c)
+    nb_range = int(mask_range.sum())
+    s1 = series.mask(mask_range)
+
     # step 2: remove spikes if enabled
     if cleaning.spike_guard:
-        series = series.mask(
-            flag_spikes(series, cleaning.spike_dev_c, cleaning.spike_jump_c, cleaning.spike_window)
-        )
+        mask_spikes = flag_spikes(s1, cleaning.spike_dev_c, cleaning.spike_jump_c, cleaning.spike_window)
+        nb_spikes = int(mask_spikes.sum())
+        s2 = s1.mask(mask_spikes)
+    else:
+        nb_spikes = 0
+        s2 = s1
+
     # step 3: remove flatlines
-    return series.mask(flag_flatline(series, cleaning.flatline_min_run))
+    mask_flat = flag_flatline(s2, cleaning.flatline_min_run)
+    nb_flat = int(mask_flat.sum())
+    cleaned_series = s2.mask(mask_flat)
+
+    if verbose:
+        total_cleaned = nb_range + nb_spikes + nb_flat
+        print(f"  [Nettoyage TMPE] {total_cleaned:,} ligne(s) remplacée(s) par NaN :")
+        print(f"    - Hors plage [{cleaning.min_c}, {cleaning.max_c}] °C : {nb_range:>6,} ligne(s)")
+        if cleaning.spike_guard:
+            print(f"    - Pics & sauts anormaux     : {nb_spikes:>6,} ligne(s)")
+        else:
+            print(f"    - Pics & sauts anormaux     : Désactivé (mode journalier)")
+        print(f"    - Capteur figé (>={cleaning.flatline_min_run}{unit})     : {nb_flat:>6,} ligne(s)")
+
+    return cleaned_series
 
 
 # build the 24x12 table of average hourly offsets per month

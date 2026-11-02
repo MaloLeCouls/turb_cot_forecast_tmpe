@@ -82,10 +82,8 @@ def main():
         print(f">> CENTRE : {c['name'].upper()}")
         print("=" * 80)
 
-        # -------------------------------------------------------------
-        # 1. PIPELINE HORAIRE (TMPE-I-H-O)
-        # -------------------------------------------------------------
-        print("\n--- 1. PIPELINE HORAIRE (Profil diurne & Inférence 24h) ---")
+        # pipeline heure
+        print("\n--- 1. PIPELINE HORAIRE ---")
         water_hourly = load_water_series(c["id"], c["tag_hourly"])
         print(f"  [Données] {len(water_hourly):,} mesures horaires ({c['tag_hourly']})")
 
@@ -95,7 +93,7 @@ def main():
         model_dict_h = builder_h.build_pipeline(output_path=model_path_h)
         print(f"  [Modèle]  Sauvegardé : {model_path_h}")
 
-        # Inférence 24h
+        # inférence 24h
         predictor_h = PredictionWaterTempHourly(
             params_and_models=model_dict_h,
             water_temp_historic=water_hourly,
@@ -105,16 +103,14 @@ def main():
         print(f"    H+1  : {preds_h[0].predicted_date} -> {preds_h[0].pred:.2f}°C [{preds_h[0].lower_bound_95:.2f}°C, {preds_h[0].upper_bound_95:.2f}°C]")
         print(f"    H+24 : {preds_h[-1].predicted_date} -> {preds_h[-1].pred:.2f}°C [{preds_h[-1].lower_bound_95:.2f}°C, {preds_h[-1].upper_bound_95:.2f}°C]")
 
-        # -------------------------------------------------------------
-        # 2. PIPELINE JOURNALIER (TMPE-I-J-MOY-V + BULLETINS MÉTÉO)
-        # -------------------------------------------------------------
-        print("\n--- 2. PIPELINE JOURNALIER (StandardScaler & Inférence 7j) ---")
+        # pipeline jour
+        print("\n--- 2. PIPELINE JOURNALIER ---")
         water_daily = load_water_series(c["id"], c["tag_daily"])
         weather_bulletins = load_weather_bulletins(c["id"], c["bulletins_file"])
         print(f"  [Données] {len(water_daily):,} moyennes journalières d'eau ({c['tag_daily']})")
         print(f"  [Données] {len(weather_bulletins):,} prévisions météo (bulletins {c['bulletins_file']})")
 
-        # Entraînement avec StandardScaler & Sauvegarde JSON
+        # train
         builder_d = BuildModelsWaterTempDaily(
             water_temp_historic=water_daily,
             weather_forecast_historic=weather_bulletins,
@@ -124,7 +120,7 @@ def main():
         model_dict_d = builder_d.build_pipeline(output_path=model_path_d)
         print(f"  [Modèle]  Sauvegardé : {model_path_d}")
 
-        # Inférence 7j à T0 (simulation au 25/10/2026 avec le bulletin récent)
+        # predict
         t0 = datetime(2026, 10, 25)
         water_infer = [w for w in water_daily if w.measure_timestamp <= t0]
         bulletins_infer = [b for b in weather_bulletins if t0 - timedelta(days=3) <= b.production_timestamp <= t0 + timedelta(days=2)]
