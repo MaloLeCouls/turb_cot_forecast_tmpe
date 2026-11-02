@@ -1,8 +1,9 @@
-import pandas as pd
-import numpy as np
+import dataclasses
+from datetime import timedelta
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional
-from datetime import timedelta
+import numpy as np
+import pandas as pd
 
 from turb_cot_forecast.utils.utils import (
     WaterTempCleaning,
@@ -345,7 +346,9 @@ class PredictionWaterTempHourly:
             if not self._water_temp_historic:
                 raise ValueError("water_temp_historic cannot be empty")
             # rebuild cleaning rules from the model dict
-            cleaning = WaterTempCleaning(**self._model_params["cleaning"])
+            cleaning_params = self._model_params.get("cleaning", {})
+            valid_keys = {f.name for f in dataclasses.fields(WaterTempCleaning)}
+            cleaning = WaterTempCleaning(**{k: v for k, v in cleaning_params.items() if k in valid_keys})
             # convert objects to hourly grid and clean values
             series = water_temp_to_series(self._water_temp_historic, freq="h")
             series = clean_water_temp(series, cleaning)

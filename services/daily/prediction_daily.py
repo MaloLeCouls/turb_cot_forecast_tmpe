@@ -1,8 +1,9 @@
-import pandas as pd
-import numpy as np
+import dataclasses
+from datetime import timedelta
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional
-from datetime import timedelta
+import numpy as np
+import pandas as pd
 
 from turb_cot_forecast.utils.utils import (
     DAILY_CLEANING,
@@ -466,7 +467,11 @@ class PredictionWaterTempDaily:
 
             # rebuild cleaning rules from the model dict
             cleaning_params = self._model_params.get("cleaning")
-            cleaning = WaterTempCleaning(**cleaning_params) if cleaning_params else DAILY_CLEANING
+            if cleaning_params:
+                valid_keys = {f.name for f in dataclasses.fields(WaterTempCleaning)}
+                cleaning = WaterTempCleaning(**{k: v for k, v in cleaning_params.items() if k in valid_keys})
+            else:
+                cleaning = DAILY_CLEANING
 
             # convert objects to daily grid and clean values
             series = water_temp_to_series(self._water_temp_historic, freq="D")

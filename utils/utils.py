@@ -451,7 +451,6 @@ def water_temp_to_series(objects: List[WaterTemp], freq: str) -> pd.Series:
 class WaterTempCleaning:
     min_c: float = 0.5           # minimum physically possible temperature (°C)
     max_c: float = 50.0          # maximum physically possible temperature (°C)
-    near_zero_c: float = 0.5     # low value threshold near 0 °C
     spike_guard: bool = True     # enable spike check (hourly mode)
     spike_dev_c: float = 0.5     # max gap from rolling median (°C)
     spike_jump_c: float = 0.35   # min jump from both neighbors (°C)
@@ -467,12 +466,6 @@ DAILY_CLEANING = WaterTempCleaning(spike_guard=False, flatline_min_run=5)
 def flag_out_of_range(series: pd.Series, min_c: float, max_c: float) -> pd.Series:
     # ignore NaNs and mark values outside range
     return series.notna() & ~series.between(min_c, max_c)
-
-
-# flag outliers like low values near 0°C
-def flag_near_zero(series: pd.Series, near_zero_c: float) -> pd.Series:
-    # ignore NaNs and mark values below near_zero_c
-    return series.notna() & (series < near_zero_c)
 
 
 # flag sudden temperature spikes
@@ -507,15 +500,14 @@ def flag_flatline(series: pd.Series, min_run: int) -> pd.Series:
 
 # run all cleaning rules in order and replace bad values with NaN
 def clean_water_temp(series: pd.Series, cleaning: WaterTempCleaning) -> pd.Series:
-    # step 1 & 2: remove out-of-range and near-zero values
+    # step 1: remove out-of-range values
     series = series.mask(flag_out_of_range(series, cleaning.min_c, cleaning.max_c))
-    series = series.mask(flag_near_zero(series, cleaning.near_zero_c))
-    # step 3: remove spikes if enabled
+    # step 2: remove spikes if enabled
     if cleaning.spike_guard:
         series = series.mask(
             flag_spikes(series, cleaning.spike_dev_c, cleaning.spike_jump_c, cleaning.spike_window)
         )
-    # step 4: remove flatlines
+    # step 3: remove flatlines
     return series.mask(flag_flatline(series, cleaning.flatline_min_run))
 
 

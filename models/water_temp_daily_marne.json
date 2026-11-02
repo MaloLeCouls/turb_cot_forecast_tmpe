@@ -3,7 +3,6 @@
     "cleaning": {
       "min_c": 0.5,
       "max_c": 50.0,
-      "near_zero_c": 0.5,
       "spike_guard": false,
       "spike_dev_c": 0.5,
       "spike_jump_c": 0.35,

@@ -15,7 +15,6 @@ from turb_cot_forecast.utils.utils import (
     DAILY_CLEANING,
     WaterTempCleaning,
     flag_flatline,
-    flag_near_zero,
     flag_out_of_range,
     flag_spikes,
     clean_water_temp,
@@ -173,37 +172,31 @@ def main():
         nb_range = int(mask_range.sum())
         s1 = s.mask(mask_range)
 
-        # Étape 2 : Quasi-zéros (< near_zero_c)
-        mask_zero = flag_near_zero(s1, cleaning.near_zero_c)
-        nb_zero = int(mask_zero.sum())
-        s2 = s1.mask(mask_zero)
-
-        # Étape 3 : Spikes
+        # Étape 2 : Spikes
         if cleaning.spike_guard:
-            mask_spikes = flag_spikes(s2, cleaning.spike_dev_c, cleaning.spike_jump_c, cleaning.spike_window)
+            mask_spikes = flag_spikes(s1, cleaning.spike_dev_c, cleaning.spike_jump_c, cleaning.spike_window)
             nb_spikes = int(mask_spikes.sum())
-            s3 = s2.mask(mask_spikes)
+            s2 = s1.mask(mask_spikes)
         else:
             nb_spikes = 0
-            s3 = s2.copy()
+            s2 = s1.copy()
 
-        # Étape 4 : Flatlines
-        mask_flat = flag_flatline(s3, cleaning.flatline_min_run)
+        # Étape 3 : Flatlines
+        mask_flat = flag_flatline(s2, cleaning.flatline_min_run)
         nb_flat = int(mask_flat.sum())
-        s_clean = s3.mask(mask_flat)
+        s_clean = s2.mask(mask_flat)
 
-        total_cleaned_out = nb_range + nb_zero + nb_spikes + nb_flat
+        total_cleaned_out = nb_range + nb_spikes + nb_flat
         final_valids = int(s_clean.notna().sum())
         final_nans = int(s_clean.isna().sum())
 
         print(f"\n2. DÉCOMPTE DES LIGNES ÉLIMINÉES PAR ÉTAPE DE PRÉTRAITEMENT :")
         print(f"   a. Hors plage physique [{cleaning.min_c}, {cleaning.max_c}] °C : {nb_range:>6,} lignes éliminées")
-        print(f"   b. Quasi-zéros (< {cleaning.near_zero_c} °C)                   : {nb_zero:>6,} lignes éliminées")
         if cleaning.spike_guard:
-            print(f"   c. Pics & sauts anormaux (Hampel/Jump)        : {nb_spikes:>6,} lignes éliminées")
+            print(f"   b. Pics & sauts anormaux (Hampel/Jump)        : {nb_spikes:>6,} lignes éliminées")
         else:
-            print(f"   c. Pics & sauts anormaux                      : Désactivé (mode journalier)")
-        print(f"   d. Capteur figé / Flatlines (>= {cleaning.flatline_min_run} {unit})      : {nb_flat:>6,} lignes éliminées")
+            print(f"   b. Pics & sauts anormaux                      : Désactivé (mode journalier)")
+        print(f"   c. Capteur figé / Flatlines (>= {cleaning.flatline_min_run} {unit})      : {nb_flat:>6,} lignes éliminées")
         print(f"   ------------------------------------------------------------------------")
         print(f"   TOTAL ANOMALIES MASQUÉES EN NaN               : {total_cleaned_out:>6,} lignes ({total_cleaned_out / total_grid * 100:.3f}% de la série)")
         print(f"   POINTS VALIDES FINAUX POST-TRAITEMENT         : {final_valids:>6,} ({final_valids / total_grid * 100:.2f}%)")

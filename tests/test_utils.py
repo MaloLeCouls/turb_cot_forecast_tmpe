@@ -14,7 +14,6 @@ from turb_cot_forecast.utils.utils import (
     build_features_hourly,
     clean_water_temp,
     flag_flatline,
-    flag_near_zero,
     flag_out_of_range,
     flag_spikes,
     remove_sudden_spikes,
@@ -494,12 +493,6 @@ class TestWaterTempCleaning:
         serie = pd.Series([0.0, 12.3, 60.0, -291666.0, np.nan])
         masque = flag_out_of_range(serie, 0.5, 50.0)
         assert list(masque) == [True, False, True, True, False]
-
-    def test_flag_near_zero(self):
-        """Rejette les valeurs strictement sous near_zero_c sans marquer les NaN."""
-        serie = pd.Series([0.0, 0.014, 0.6, np.nan])
-        masque = flag_near_zero(serie, 0.5)
-        assert list(masque) == [True, True, False, False]
 
     def test_flag_spikes_hampel(self):
         """Détecte un pic par la médiane glissante centrée malgré un voisin NaN."""
