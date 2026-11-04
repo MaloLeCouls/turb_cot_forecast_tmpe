@@ -1,36 +1,25 @@
 """
 evaluer_modeles_cv.py
 ---------------------
-Calcule et trace les performances réelles (MAE + Intervalle de confiance 95%) 
-évaluées par Cross-Validation temporelle (TimeSeriesSplit sur le TEST uniquement).
+Calcule et trace les performances réelles par validation croisée temporelle (TimeSeriesSplit sur 5 ans) :
+1. mae_3_centres.png : Courbes des MAE des 3 centres (Horaire H+1..H+24 et Journalier J+1..J+7).
+2. intervalles_confiance_3_centres.png : Intervalles d'incertitude 95 % centrés sur 0 pour les 3 centres.
 
 Usage :
-    python evaluer_modeles_cv.py [--bassin marne]
+    python evaluer_modeles_cv.py
 """
 
-import argparse
 import json
 from pathlib import Path
 from datetime import datetime
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from sklearn.model_selection import TimeSeriesSplit
 
 from turb_cot_forecast.schemas.data_water_temp import WaterTemp
 from turb_cot_forecast.schemas.data_weather import Weather
 from turb_cot_forecast.services.hourly.build_models_hourly import BuildModelsWaterTempHourly
 from turb_cot_forecast.services.daily.build_models_daily import BuildModelsWaterTempDaily
-from turb_cot_forecast.utils.utils import (
-    water_temp_to_series,
-    clean_water_temp,
-    HOURLY_CLEANING,
-    DAILY_CLEANING,
-    bulletins_to_series,
-    daily_features,
-    hourly_forecast,
-    fit_diurnal_profile,
-)
 
 DATA_DIR = Path("data_json")
 FIG_DIR = Path("figures")
@@ -87,8 +76,7 @@ def evaluer_cv_horaire(water_objs: list[WaterTemp], n_splits: int = 4):
     builder = BuildModelsWaterTempHourly(water_objs, horizon=24)
     series = builder.extract_data()
     metrics, _ = builder.evaluate_cv(series, n_splits=n_splits, max_years=5)
-    profile = fit_diurnal_profile(series)
-    return metrics["horizons"], metrics["mae"], metrics["q_low"], metrics["q_high"], profile
+    return metrics["horizons"], metrics["mae"], metrics["q_low"], metrics["q_high"]
 
 
 def evaluer_cv_journalier(water_objs: list[WaterTemp], weather_objs: list[Weather], n_splits: int = 4):
@@ -99,96 +87,118 @@ def evaluer_cv_journalier(water_objs: list[WaterTemp], weather_objs: list[Weathe
     return metrics["horizons"], metrics["mae"], metrics["q_low"], metrics["q_high"]
 
 
-def tracer_graphique_centre(bassin: str, name: str, h_data, d_data, col: str):
-    """Génère le graphique de performance dédié pour un centre (2 sous-graphiques)."""
-    h_horizons, h_maes, h_low, h_high = h_data
-    d_horizons, d_maes, d_low, d_high = d_data
+def tracer_graphique_mae(data_horaire: dict, data_journalier: dict):
+    """Génère le graphique comparatif des MAE des 3 centres (Horaire et Journalier)."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6), dpi=150)
+    couleurs = {"marne": "#1f77b4", "seine": "#2ca02c", "oise": "#ff7f0e"}
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5.5), dpi=150)
+    for bassin, (name, horizons, maes) in data_horaire.items():
+        col = couleurs[bassin]
+        ax1.plot(
+            horizons,
+            maes,
+            color=col,
+            lw=2.5,
+            marker="o",
+            ms=4,
+            label=f"{name} (Moyenne = {np.mean(maes):.3f} °C)",
+        )
 
-    # 1. Horaire
-    ax1.plot(h_horizons, h_maes, color=col, lw=2.5, marker="o", ms=4, label=f"MAE (Moyenne = {np.mean(h_maes):.3f} °C)")
-    ax1.fill_between(
-        h_horizons,
-        [m + l for m, l in zip(h_maes, h_low)],
-        [m + h for m, h in zip(h_maes, h_high)],
-        color=col,
-        alpha=0.2,
-        label="Intervalle de confiance 95 %",
-    )
-    ax1.set_title(f"Modèle Horaire TMPE - {name}", fontsize=12, fontweight="bold")
+    ax1.set_title("Modèles Horaires TMPE (H+1 à H+24) - MAE", fontsize=12, fontweight="bold")
     ax1.set_xlabel("Horizon de prévision (heures)", fontsize=11)
     ax1.set_ylabel("Erreur absolue moyenne - MAE (°C)", fontsize=11)
     ax1.set_xticks([1, 6, 12, 18, 24])
-    ax1.set_ylim(0, max(h_maes) * 1.5)
+    ax1.set_ylim(bottom=0)
     ax1.grid(True, linestyle="--", alpha=0.4)
     ax1.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="none")
 
-    # 2. Journalier
-    ax2.plot(d_horizons, d_maes, color=col, lw=2.5, marker="s", ms=5, label=f"MAE (Moyenne = {np.mean(d_maes):.3f} °C)")
-    ax2.fill_between(
-        d_horizons,
-        [m + l for m, l in zip(d_maes, d_low)],
-        [m + h for m, h in zip(d_maes, d_high)],
-        color=col,
-        alpha=0.2,
-        label="Intervalle de confiance 95 %",
-    )
-    ax2.set_title(f"Modèle Journalier TMPE (J-1/J-2) - {name}", fontsize=12, fontweight="bold")
+    for bassin, (name, horizons, maes) in data_journalier.items():
+        col = couleurs[bassin]
+        ax2.plot(
+            horizons,
+            maes,
+            color=col,
+            lw=2.5,
+            marker="s",
+            ms=5,
+            label=f"{name} (Moyenne = {np.mean(maes):.3f} °C)",
+        )
+
+    ax2.set_title("Modèles Journaliers TMPE (J+1 à J+7) - MAE", fontsize=12, fontweight="bold")
     ax2.set_xlabel("Horizon de prévision (jours)", fontsize=11)
     ax2.set_ylabel("Erreur absolue moyenne - MAE (°C)", fontsize=11)
     ax2.set_xticks(range(1, 8))
     ax2.set_xticklabels([f"J+{j}" for j in range(1, 8)])
-    ax2.set_ylim(0, max(d_maes) * 1.4)
+    ax2.set_ylim(bottom=0)
     ax2.grid(True, linestyle="--", alpha=0.4)
     ax2.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="none")
 
-    fig.suptitle(f"Performance Prédictive TMPE (Évaluation CV Test 5 ans) - {name}", fontsize=13, fontweight="bold", y=1.02)
+    fig.suptitle("Erreurs Absolues Moyennes (MAE) - 3 Centres (Marne, Seine, Oise)", fontsize=13, fontweight="bold", y=0.98)
     fig.tight_layout()
-    out_file = FIG_DIR / f"performances_cv_{bassin}.png"
+    out_file = FIG_DIR / "mae_3_centres.png"
     fig.savefig(out_file, bbox_inches="tight")
     plt.close(fig)
-    print(f"  -> Graphique individuel enregistré : {out_file.name}")
+    print(f"  -> Graphique MAE enregistré : {out_file.name}")
 
 
-def tracer_heatmaps_diurnes(profils: dict):
-    """Génère un panneau de 3 heatmaps pour les profils diurnes (Marne, Seine, Oise)."""
-    fig, axes = plt.subplots(1, 3, figsize=(18, 6), dpi=150, sharey=True)
-    mois_labels = ["Jan", "Fév", "Mar", "Avr", "Mai", "Jui", "Juil", "Aoû", "Sep", "Oct", "Nov", "Déc"]
+def tracer_graphique_ic_zero(data_horaire: dict, data_journalier: dict):
+    """Génère le graphique des intervalles de confiance 95 % centrés sur 0 pour les 3 centres."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6), dpi=150)
+    couleurs = {"marne": "#1f77b4", "seine": "#2ca02c", "oise": "#ff7f0e"}
 
-    # Borne symétrique pour la colormap
-    max_val = max(np.max(np.abs(profil)) for name, profil in profils.values())
-    vmax = round(float(max_val) + 0.1, 1)
+    # Lignes zéro de référence
+    ax1.axhline(0, color="black", linestyle="--", lw=1.2, alpha=0.7, label="Référence (0 °C)")
+    ax2.axhline(0, color="black", linestyle="--", lw=1.2, alpha=0.7, label="Référence (0 °C)")
 
-    im = None
-    for ax, (bassin, (name, profil)) in zip(axes, profils.items()):
-        im = ax.imshow(
-            profil,
-            cmap="RdBu_r",
-            vmin=-vmax,
-            vmax=vmax,
-            aspect="auto",
-            origin="lower",
-            extent=[0.5, 12.5, -0.5, 23.5],
+    # 1. Horaire
+    for bassin, (name, horizons, q_low, q_high) in data_horaire.items():
+        col = couleurs[bassin]
+        ax1.plot(horizons, q_high, color=col, lw=1.8, linestyle="-", marker="o", ms=3)
+        ax1.plot(horizons, q_low, color=col, lw=1.8, linestyle="-", marker="o", ms=3)
+        ax1.fill_between(
+            horizons,
+            q_low,
+            q_high,
+            color=col,
+            alpha=0.15,
+            label=f"{name} (95 %)",
         )
-        ax.set_title(f"{name}", fontsize=12, fontweight="bold")
-        ax.set_xlabel("Mois", fontsize=11)
-        ax.set_xticks(range(1, 13))
-        ax.set_xticklabels(mois_labels, fontsize=9)
-        ax.set_yticks(range(0, 24, 2))
-        ax.set_yticklabels([f"{h:02d}h" for h in range(0, 24, 2)], fontsize=9)
-        ax.grid(False)
 
-    axes[0].set_ylabel("Heure de la journée (UTC)", fontsize=11)
+    ax1.set_title("Modèles Horaires TMPE (H+1 à H+24) - IC 95 % centrés sur 0", fontsize=12, fontweight="bold")
+    ax1.set_xlabel("Horizon de prévision (heures)", fontsize=11)
+    ax1.set_ylabel("Erreur résiduelle centrée sur 0 (°C)", fontsize=11)
+    ax1.set_xticks([1, 6, 12, 18, 24])
+    ax1.grid(True, linestyle="--", alpha=0.4)
+    ax1.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="none")
 
-    cbar = fig.colorbar(im, ax=axes.ravel().tolist(), orientation="vertical", shrink=0.8, pad=0.02)
-    cbar.set_label("Écart moyen à la moyenne journalière (°C)", fontsize=11)
+    # 2. Journalier
+    for bassin, (name, horizons, q_low, q_high) in data_journalier.items():
+        col = couleurs[bassin]
+        ax2.plot(horizons, q_high, color=col, lw=1.8, linestyle="-", marker="s", ms=4)
+        ax2.plot(horizons, q_low, color=col, lw=1.8, linestyle="-", marker="s", ms=4)
+        ax2.fill_between(
+            horizons,
+            q_low,
+            q_high,
+            color=col,
+            alpha=0.15,
+            label=f"{name} (95 %)",
+        )
 
-    fig.suptitle("Profils Thermiques Diurnes Moyen (24h x 12 mois) - Marne, Seine, Oise", fontsize=14, fontweight="bold", y=1.02)
-    out_file = FIG_DIR / "heatmaps_profils_diurnes.png"
+    ax2.set_title("Modèles Journaliers TMPE (J+1 à J+7) - IC 95 % centrés sur 0", fontsize=12, fontweight="bold")
+    ax2.set_xlabel("Horizon de prévision (jours)", fontsize=11)
+    ax2.set_ylabel("Erreur résiduelle centrée sur 0 (°C)", fontsize=11)
+    ax2.set_xticks(range(1, 8))
+    ax2.set_xticklabels([f"J+{j}" for j in range(1, 8)])
+    ax2.grid(True, linestyle="--", alpha=0.4)
+    ax2.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="none")
+
+    fig.suptitle("Intervalles de Confiance à 95 % (Résidus centrés sur 0) - 3 Centres", fontsize=13, fontweight="bold", y=0.98)
+    fig.tight_layout()
+    out_file = FIG_DIR / "intervalles_confiance_3_centres.png"
     fig.savefig(out_file, bbox_inches="tight")
     plt.close(fig)
-    print(f"  -> Heatmaps diurnes enregistrées : {out_file.name}")
+    print(f"  -> Graphique IC centrés sur 0 enregistré : {out_file.name}")
 
 
 def main():
@@ -197,80 +207,40 @@ def main():
     print("Mesuré sur le TEST (5 années glissantes, TimeSeriesSplit)")
     print("=" * 70)
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6), dpi=150)
-    couleurs = {"marne": "#1f77b4", "seine": "#2ca02c", "oise": "#ff7f0e"}
-    profils = {}
+    mae_horaire = {}
+    mae_journalier = {}
+    ic_horaire = {}
+    ic_journalier = {}
 
     for bassin, c in CENTRES.items():
         print(f"\n>> CENTRE : {c['name'].upper()}")
         water_h = load_water(c["file_hourly"])
         weather = load_weather(c["file_bulletins"])
 
-        col = couleurs[bassin]
-
         # Calcul CV Horaire
-        h_horizons, h_maes, h_low, h_high, profile = evaluer_cv_horaire(water_h)
-        profils[bassin] = (c["name"], profile)
-
-        ax1.plot(h_horizons, h_maes, color=col, lw=2.5, marker="o", ms=4, label=f"{c['name']}")
-        ax1.fill_between(
-            h_horizons,
-            [m + l for m, l in zip(h_maes, h_low)],
-            [m + h for m, h in zip(h_maes, h_high)],
-            color=col,
-            alpha=0.15,
-        )
+        h_horizons, h_maes, h_low, h_high = evaluer_cv_horaire(water_h)
+        mae_horaire[bassin] = (c["name"], h_horizons, h_maes)
+        ic_horaire[bassin] = (c["name"], h_horizons, h_low, h_high)
 
         # Calcul CV Journalier (avec input horaire nettoyé et features J-1, J-2)
         d_horizons, d_maes, d_low, d_high = evaluer_cv_journalier(water_h, weather)
-        ax2.plot(d_horizons, d_maes, color=col, lw=2.5, marker="o", ms=6, label=f"{c['name']}")
-        ax2.fill_between(
-            d_horizons,
-            [m + l for m, l in zip(d_maes, d_low)],
-            [m + h for m, h in zip(d_maes, d_high)],
-            color=col,
-            alpha=0.15,
-        )
-
-        # Tracer le graphique individuel du centre
-        tracer_graphique_centre(
-            bassin=bassin,
-            name=c["name"],
-            h_data=(h_horizons, h_maes, h_low, h_high),
-            d_data=(d_horizons, d_maes, d_low, d_high),
-            col=col,
-        )
-
-    # 1. Config Horaire Global
-    ax1.set_title("Modèles Horaires TMPE (3 Centres) - CV Test", fontsize=12, fontweight="bold")
-    ax1.set_xlabel("Horizon de prévision (heures)", fontsize=11)
-    ax1.set_ylabel("Erreur absolue moyenne - MAE (°C)", fontsize=11)
-    ax1.set_xticks([1, 6, 12, 18, 24])
-    ax1.grid(True, linestyle="--", alpha=0.3)
-    ax1.legend(loc="upper left", frameon=True)
-
-    # 2. Config Journalier Global
-    ax2.set_title("Modèles Journaliers TMPE (3 Centres, J-1/J-2) - CV Test", fontsize=12, fontweight="bold")
-    ax2.set_xlabel("Horizon de prévision (jours)", fontsize=11)
-    ax2.set_ylabel("Erreur absolue moyenne - MAE (°C)", fontsize=11)
-    ax2.set_xticks(range(1, 8))
-    ax2.set_xticklabels([f"J+{j}" for j in range(1, 8)])
-    ax2.grid(True, linestyle="--", alpha=0.3)
-    ax2.legend(loc="upper left", frameon=True)
-
-    fig.tight_layout()
-    out_file = FIG_DIR / "performances_cv_3_centres.png"
-    fig.savefig(out_file, bbox_inches="tight")
-    plt.close(fig)
-
-    # 3. Heatmaps des profils diurnes
-    tracer_heatmaps_diurnes(profils)
+        mae_journalier[bassin] = (c["name"], d_horizons, d_maes)
+        ic_journalier[bassin] = (c["name"], d_horizons, d_low, d_high)
 
     print("\n" + "=" * 70)
-    print(f"-> Graphique global enregistré : {out_file.resolve()}")
+    print("GÉNÉRATION DES DEUX GRAPHIQUES UNIQUES")
+    print("=" * 70)
+
+    # 1. Graphique MAE des 3 centres
+    tracer_graphique_mae(mae_horaire, mae_journalier)
+
+    # 2. Graphique des intervalles de confiance centrés sur 0
+    tracer_graphique_ic_zero(ic_horaire, ic_journalier)
+
+    print("\n" + "=" * 70)
+    print("FIN DE GÉNÉRATION DES GRAPHIQUES")
     print("=" * 70)
 
 
 if __name__ == "__main__":
     main()
-
