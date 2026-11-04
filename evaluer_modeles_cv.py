@@ -88,57 +88,74 @@ def evaluer_cv_journalier(water_objs: list[WaterTemp], weather_objs: list[Weathe
 
 
 def tracer_graphique_mae(data_horaire: dict, data_journalier: dict):
-    """Génère le graphique comparatif des MAE des 3 centres (Horaire et Journalier)."""
+    """Génère le graphique comparatif des MAE des 3 centres avec échelles affinées."""
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 6), dpi=150)
-    couleurs = {"marne": "#1f77b4", "seine": "#2ca02c", "oise": "#ff7f0e"}
 
+    styles = {
+        "marne": {"color": "#1f77b4", "linestyle": "-", "marker": "o", "label_prefix": "Marne"},
+        "seine": {"color": "#2ca02c", "linestyle": "--", "marker": "s", "label_prefix": "Seine"},
+        "oise": {"color": "#ff7f0e", "linestyle": "-.", "marker": "^", "label_prefix": "Oise"},
+    }
+
+    # 1. HORAIRE (H+1 à H+24) - Échelle affinée
     for bassin, (name, horizons, maes) in data_horaire.items():
-        col = couleurs[bassin]
+        st = styles[bassin]
         ax1.plot(
             horizons,
             maes,
-            color=col,
-            lw=2.5,
-            marker="o",
-            ms=4,
-            label=f"{name} (Moyenne = {np.mean(maes):.3f} °C)",
+            color=st["color"],
+            linestyle=st["linestyle"],
+            marker=st["marker"],
+            lw=2.2,
+            ms=5,
+            label=f"{name} (Moy. = {np.mean(maes):.3f} °C)",
         )
 
     ax1.set_title("Modèles Horaires TMPE (H+1 à H+24) - MAE", fontsize=12, fontweight="bold")
     ax1.set_xlabel("Horizon de prévision (heures)", fontsize=11)
     ax1.set_ylabel("Erreur absolue moyenne - MAE (°C)", fontsize=11)
-    ax1.set_xticks([1, 6, 12, 18, 24])
-    ax1.set_ylim(bottom=0)
-    ax1.grid(True, linestyle="--", alpha=0.4)
-    ax1.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="none")
+    ax1.set_xticks([1, 3, 6, 9, 12, 15, 18, 21, 24])
+    # Échelle affinée sur les valeurs horaires réelles [0.03 °C, 0.30 °C]
+    ax1.set_ylim(0.0, 0.32)
+    ax1.set_yticks(np.arange(0.0, 0.35, 0.05))
+    ax1.set_yticks(np.arange(0.0, 0.32, 0.01), minor=True)
+    ax1.grid(True, which="major", linestyle="--", alpha=0.5)
+    ax1.grid(True, which="minor", linestyle=":", alpha=0.25)
+    ax1.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="#cccccc", fontsize=9.5)
 
+    # 2. JOURNALIER (J+1 à J+7) - Échelle fortement resserrée / zoomée
     for bassin, (name, horizons, maes) in data_journalier.items():
-        col = couleurs[bassin]
+        st = styles[bassin]
         ax2.plot(
             horizons,
             maes,
-            color=col,
-            lw=2.5,
-            marker="s",
-            ms=5,
-            label=f"{name} (Moyenne = {np.mean(maes):.3f} °C)",
+            color=st["color"],
+            linestyle=st["linestyle"],
+            marker=st["marker"],
+            lw=2.4,
+            ms=6,
+            label=f"{name} (Moy. = {np.mean(maes):.3f} °C | J+1: {maes[0]:.3f} °C, J+7: {maes[-1]:.3f} °C)",
         )
 
-    ax2.set_title("Modèles Journaliers TMPE (J+1 à J+7) - MAE", fontsize=12, fontweight="bold")
+    ax2.set_title("Modèles Journaliers TMPE (J+1 à J+7) - MAE (Zoom [0.20 - 0.82] °C)", fontsize=12, fontweight="bold")
     ax2.set_xlabel("Horizon de prévision (jours)", fontsize=11)
     ax2.set_ylabel("Erreur absolue moyenne - MAE (°C)", fontsize=11)
     ax2.set_xticks(range(1, 8))
     ax2.set_xticklabels([f"J+{j}" for j in range(1, 8)])
-    ax2.set_ylim(bottom=0)
-    ax2.grid(True, linestyle="--", alpha=0.4)
-    ax2.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="none")
+    # Échelle fortement affinée sur l'étendue réelle [0.22 °C, 0.79 °C] pour discriminer les centres
+    ax2.set_ylim(0.20, 0.82)
+    ax2.set_yticks(np.arange(0.20, 0.85, 0.05))
+    ax2.set_yticks(np.arange(0.20, 0.83, 0.01), minor=True)
+    ax2.grid(True, which="major", linestyle="--", alpha=0.5)
+    ax2.grid(True, which="minor", linestyle=":", alpha=0.25)
+    ax2.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="#cccccc", fontsize=9.5)
 
     fig.suptitle("Erreurs Absolues Moyennes (MAE) - 3 Centres (Marne, Seine, Oise)", fontsize=13, fontweight="bold", y=0.98)
     fig.tight_layout()
     out_file = FIG_DIR / "mae_3_centres.png"
     fig.savefig(out_file, bbox_inches="tight")
     plt.close(fig)
-    print(f"  -> Graphique MAE enregistré : {out_file.name}")
+    print(f"  -> Graphique MAE (échelles affinées) enregistré : {out_file.name}")
 
 
 def tracer_graphique_ic_zero(data_horaire: dict, data_journalier: dict):
