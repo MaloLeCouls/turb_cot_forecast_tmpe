@@ -158,88 +158,60 @@ def tracer_graphique_mae(data_horaire: dict, data_journalier: dict):
 
 
 def tracer_graphique_coefficients():
-    """Génère le graphique comparatif des montants absolus des coefficients physiques des modèles journaliers."""
-    fig, axes = plt.subplots(2, 2, figsize=(15, 11), dpi=150)
-    (ax1, ax2), (ax3, ax4) = axes
+    """Génère le graphique comparatif des montants absolus des coefficients des 5 features des modèles journaliers."""
+    features_info = [
+        ("air_prevu", "1. Feature : air_prevu (Météo prévue)", 0),
+        ("eau_t0_moins_1", "2. Feature : eau_t0_moins_1 (Température eau J-1)", 1),
+        ("eau_t0_moins_2", "3. Feature : eau_t0_moins_2 (Température eau J-2)", 2),
+        ("mois_sin", "4. Feature : mois_sin (Saisonnalité annuelle)", 3),
+        ("mois_cos", "5. Feature : mois_cos (Saisonnalité annuelle)", 4),
+    ]
+
+    fig, axes = plt.subplots(2, 3, figsize=(16, 9), dpi=150)
+    axes_flat = axes.flatten()
 
     styles = {
-        "marne": {"color": "#1f77b4", "marker": "o", "label": "Marne (Neuilly)"},
-        "seine": {"color": "#2ca02c", "marker": "s", "label": "Seine (Choisy)"},
-        "oise": {"color": "#ff7f0e", "marker": "^", "label": "Oise (Ségur)"},
+        "marne": {"color": "#1f77b4", "marker": "o", "label": "Marne"},
+        "seine": {"color": "#2ca02c", "marker": "s", "label": "Seine"},
+        "oise": {"color": "#ff7f0e", "marker": "^", "label": "Oise"},
     }
 
     horizons = list(range(1, 8))
 
-    for bassin, st in styles.items():
+    # Chargement des coefficients des 5 features pour chaque centre
+    coefs_par_centre = {}
+    for bassin in styles:
         model_file = Path("models") / f"water_temp_daily_{bassin}.json"
         with open(model_file, "r", encoding="utf-8") as f:
             d = json.load(f)
+        coefs_par_centre[bassin] = [d["models"][h - 1]["coef"] for h in horizons]
 
-        coefs_air = []
-        coefs_m1 = []
-        coefs_m2 = []
-        net_inertie = []
+    # Tracé pour chacune des 5 features
+    for idx, (feat_name, feat_title, feat_idx) in enumerate(features_info):
+        ax = axes_flat[idx]
+        for bassin, st in styles.items():
+            vals = [abs(coefs_par_centre[bassin][h - 1][feat_idx]) for h in horizons]
+            ax.plot(
+                horizons,
+                vals,
+                color=st["color"],
+                marker=st["marker"],
+                lw=2.2,
+                ms=6,
+                label=st["label"],
+            )
+        ax.set_title(feat_title, fontsize=11, fontweight="bold")
+        ax.set_xlabel("Horizon de prévision (jours)", fontsize=10)
+        ax.set_ylabel("Valeur absolue |coef|", fontsize=10)
+        ax.set_xticks(horizons)
+        ax.set_xticklabels([f"J+{j}" for j in horizons])
+        ax.grid(True, linestyle="--", alpha=0.4)
+        ax.legend(loc="best", frameon=True, facecolor="white", edgecolor="#cccccc", fontsize=9)
 
-        for h in horizons:
-            m = d["models"][h - 1]
-            scales = m["scaler_scale"]
-            # Coefficients physiques réels non-standardisés (°C/°C)
-            w_air = m["coef"][0] / scales[0]
-            w_m1 = m["coef"][1] / scales[1]
-            w_m2 = m["coef"][2] / scales[2]
+    # 6e cadran inutile : masqué
+    axes_flat[5].axis("off")
 
-            coefs_air.append(abs(w_air))
-            coefs_m1.append(abs(w_m1))
-            coefs_m2.append(abs(w_m2))
-            net_inertie.append(w_m1 + w_m2)
-
-        # 1. Sensibilité Météo
-        ax1.plot(horizons, coefs_air, color=st["color"], linestyle="-", lw=2.4, marker=st["marker"], ms=6, label=st["label"])
-
-        # 2. Eau J-1 (Inertie)
-        ax2.plot(horizons, coefs_m1, color=st["color"], linestyle="-", lw=2.4, marker=st["marker"], ms=6, label=st["label"])
-
-        # 3. Eau J-2 (Pente / Amortissement)
-        ax3.plot(horizons, coefs_m2, color=st["color"], linestyle="-", lw=2.4, marker=st["marker"], ms=6, label=st["label"])
-
-        # 4. Inertie Nette (J-1 + J-2)
-        ax4.plot(horizons, net_inertie, color=st["color"], linestyle="-", lw=2.4, marker=st["marker"], ms=6, label=st["label"])
-
-    # 1. Mise en forme Météo
-    ax1.set_title("1. Poids Absolu Météo : |w_air| (°C eau / °C air)", fontsize=11, fontweight="bold")
-    ax1.set_ylabel("Sensibilité absolue à l'air (°C / °C)", fontsize=10)
-    ax1.set_xticks(horizons)
-    ax1.set_xticklabels([f"J+{j}" for j in horizons])
-    ax1.grid(True, linestyle="--", alpha=0.4)
-    ax1.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="#ccc")
-
-    # 2. Mise en forme Eau J-1
-    ax2.set_title("2. Mémoire d'Hier : |w_eau(J-1)|", fontsize=11, fontweight="bold")
-    ax2.set_ylabel("Poids absolu", fontsize=10)
-    ax2.set_xticks(horizons)
-    ax2.set_xticklabels([f"J+{j}" for j in horizons])
-    ax2.grid(True, linestyle="--", alpha=0.4)
-    ax2.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="#ccc")
-
-    # 3. Mise en forme Eau J-2
-    ax3.set_title("3. Pente d'Avant-hier : |w_eau(J-2)| (Amortisseur)", fontsize=11, fontweight="bold")
-    ax3.set_ylabel("Poids absolu", fontsize=10)
-    ax3.set_xlabel("Horizon de prévision (jours)", fontsize=10)
-    ax3.set_xticks(horizons)
-    ax3.set_xticklabels([f"J+{j}" for j in horizons])
-    ax3.grid(True, linestyle="--", alpha=0.4)
-    ax3.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="#ccc")
-
-    # 4. Mise en forme Inertie Nette
-    ax4.set_title("4. Mémoire Thermique Nette de l'Eau : w(J-1) + w(J-2)", fontsize=11, fontweight="bold")
-    ax4.set_ylabel("Poids net conservé de l'eau", fontsize=10)
-    ax4.set_xlabel("Horizon de prévision (jours)", fontsize=10)
-    ax4.set_xticks(horizons)
-    ax4.set_xticklabels([f"J+{j}" for j in horizons])
-    ax4.grid(True, linestyle="--", alpha=0.4)
-    ax4.legend(loc="upper right", frameon=True, facecolor="white", edgecolor="#ccc")
-
-    fig.suptitle("Montant Absolu des Coefficients Physiques des Modèles Journaliers selon le Centre", fontsize=13, fontweight="bold", y=0.99)
+    fig.suptitle("Valeur Absolue des Coefficients des 5 Features (Modèles Journaliers TMPE)", fontsize=13, fontweight="bold", y=0.98)
     fig.tight_layout()
     out_file = FIG_DIR / "coefficients_3_centres.png"
     fig.savefig(out_file, bbox_inches="tight")
