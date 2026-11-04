@@ -111,4 +111,24 @@ class TestBuildModelsWaterTempHourly:
         assert loaded["params"]["horizon"] == 24
         assert "diurnal_profile" in loaded["models"]
         assert len(loaded["quantile_models"]) == 24
+        assert "metrics" in loaded
+        assert loaded["metrics"]["cv_n_splits"] == 4
+        assert len(loaded["metrics"]["mae"]) == 24
+        assert builder.metrics is not None
+
+    def test_evaluate_cv_direct(self):
+        t0 = datetime(2025, 1, 1, 0, 0)
+        objets = [
+            WaterTemp(measure_timestamp=t0 + timedelta(hours=i), value=12.0 + 0.5 * np.sin(i * np.pi / 12))
+            for i in range(72)
+        ]
+        cleaning = dataclasses.replace(HOURLY_CLEANING, flatline_min_run=10**6)
+        builder = BuildModelsWaterTempHourly(objets, cleaning=cleaning, horizon=24)
+        series = builder.extract_data()
+        metrics, errors = builder.evaluate_cv(series, n_splits=3)
+        assert metrics["cv_n_splits"] == 3
+        assert len(metrics["horizons"]) == 24
+        assert len(metrics["mae"]) == 24
+        assert len(metrics["rmse"]) == 24
+        assert "mean_mae" in metrics
 

@@ -340,6 +340,11 @@ class PredictionWaterTempHourly:
         self._series = None
         self._predictions = None
 
+    @property
+    def metrics(self) -> Optional[Dict]:
+        """Performance metrics saved with the model."""
+        return self._params_and_models.get("metrics")
+
     # build and clean the hourly series with the rules saved in the model
     def preprocess_data(self) -> pd.Series:
         try:

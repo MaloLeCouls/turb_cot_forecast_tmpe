@@ -114,16 +114,12 @@ def evaluer_et_tracer_horaire(bassin: str, dossier_sortie: Path, ref, gf) -> dic
         label="Intervale de 95 %",
     )
 
-    # Lignes repères (H+24, H+36, H+48)
-    for h_rep in [24, 36, 48]:
-        ax.axvline(h_rep, color="gray", linestyle="--", alpha=0.5, linewidth=1)
-
     ax.set_title(f"Performance du Modèle Horaire TMPE - {bassin} (H+1 à H+48)", fontsize=13, fontweight="bold", pad=12)
     ax.set_xlabel("Horizon de prévision (heures)", fontsize=11)
     ax.set_ylabel("Erreur absolue moyenne (°C)", fontsize=11)
     ax.set_xlim(1, 48)
     ax.set_ylim(0, max(maes) * 1.3)
-    ax.grid(True, linestyle=":", alpha=0.6)
+    ax.grid(False)
     ax.legend(frameon=True, facecolor="white", edgecolor="none", fontsize=10)
 
     fichier_sortie = dossier_sortie / "graphique_horaire_mae_ci.png"
@@ -170,8 +166,11 @@ def evaluer_et_tracer_journalier(bassin: str, dossier_sortie: Path, ref, gf) -> 
         X = df_h[ref.VARIABLES_JOURNALIERES].to_numpy()
         y = df_h["y"].to_numpy()
 
-        coef = np.array(modele["models"][h - 1]["coef"])
-        intercept = float(modele["models"][h - 1]["intercept"])
+        m_dict = modele["models"][h - 1]
+        coef = np.array(m_dict["coef"])
+        intercept = float(m_dict["intercept"])
+        if "scaler_mean" in m_dict and "scaler_scale" in m_dict:
+            X = (X - np.array(m_dict["scaler_mean"])) / np.array(m_dict["scaler_scale"])
         y_pred = X @ coef + intercept
 
         residus = y - y_pred
@@ -200,7 +199,7 @@ def evaluer_et_tracer_journalier(bassin: str, dossier_sortie: Path, ref, gf) -> 
     ax.set_xticks(horizons)
     ax.set_xticklabels([f"J+{h}" for h in horizons])
     ax.set_ylim(0, max(maes) * 1.3)
-    ax.grid(True, linestyle=":", alpha=0.6)
+    ax.grid(False)
     ax.legend(frameon=True, facecolor="white", edgecolor="none", fontsize=10)
 
     fichier_sortie = dossier_sortie / "graphique_journalier_mae_ci.png"

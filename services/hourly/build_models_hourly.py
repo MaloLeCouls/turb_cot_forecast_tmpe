@@ -455,6 +455,12 @@ class BuildModelsWaterTempHourly:
         self._series = None
         self._profile = None
         self._quantile_models = None
+        self._metrics = None
+
+    @property
+    def metrics(self) -> Optional[Dict]:
+        """Performance metrics computed by cross-validation."""
+        return self._metrics
 
     # build and clean the hourly temperature series
     def extract_data(self) -> pd.Series:
@@ -474,6 +480,84 @@ class BuildModelsWaterTempHourly:
         except Exception as e:
             raise ModelBuildingError(f"Error during data extraction: {str(e)}")
 
+    def evaluate_cv(
+        self,
+        series: pd.Series,
+        n_splits: int = 4,
+        max_years: Optional[int] = 5,
+    ) -> Tuple[Dict, Dict[int, List[float]]]:
+        """Evaluate out-of-sample forecast performance using TimeSeriesSplit CV.
+
+        Args:
+            series: Cleaned water temperature series.
+            n_splits: Number of time-series cross-validation splits.
+            max_years: If provided and data allows, evaluates CV on the last `max_years` of data.
+
+        Returns:
+            Tuple of (metrics_dict, errors_by_horizon_dict).
+        """
+        try:
+            clean = series.dropna()
+            if max_years is not None and not clean.empty:
+                end = clean.last_valid_index()
+                start_cv = end - pd.DateOffset(years=max_years)
+                sub = clean[clean.index >= start_cv]
+                if len(sub) >= (n_splits + 1) * 24:
+                    clean = sub
+
+            horizons = list(range(1, self.horizon + 1))
+            erreurs_par_horizon: Dict[int, List[float]] = {h: [] for h in horizons}
+
+            if len(clean) >= (n_splits + 1) * 10:
+                tscv = TimeSeriesSplit(n_splits=n_splits)
+                for train_idx, test_idx in tscv.split(clean):
+                    s_train = clean.iloc[train_idx]
+                    s_test = clean.iloc[test_idx]
+
+                    profile_fold = fit_diurnal_profile(s_train)
+
+                    for h in horizons:
+                        if len(s_test) <= h:
+                            continue
+                        origins = s_test.index[:-h]
+                        targets = s_test.reindex(origins + pd.Timedelta(hours=h))
+                        preds = hourly_forecast(s_test, profile_fold, origins, h)
+                        residus = targets.to_numpy(dtype=float) - preds
+                        valid = residus[np.isfinite(residus)]
+                        erreurs_par_horizon[h].extend(valid.tolist())
+
+            maes = []
+            rmses = []
+            q_lows = []
+            q_highs = []
+            for h in horizons:
+                errs = np.array(erreurs_par_horizon[h], dtype=float)
+                if len(errs) > 0:
+                    maes.append(round(float(np.mean(np.abs(errs))), 4))
+                    rmses.append(round(float(np.sqrt(np.mean(np.square(errs)))), 4))
+                    q_lows.append(round(float(np.quantile(errs, self.QUANTILES[0])), 4))
+                    q_highs.append(round(float(np.quantile(errs, self.QUANTILES[1])), 4))
+                else:
+                    maes.append(0.0)
+                    rmses.append(0.0)
+                    q_lows.append(0.0)
+                    q_highs.append(0.0)
+
+            metrics = {
+                "cv_n_splits": n_splits,
+                "horizons": horizons,
+                "mae": maes,
+                "rmse": rmses,
+                "q_low": q_lows,
+                "q_high": q_highs,
+                "mean_mae": round(float(np.mean(maes)), 4) if maes else 0.0,
+                "mean_rmse": round(float(np.mean(rmses)), 4) if rmses else 0.0,
+            }
+            self._metrics = metrics
+            return metrics, erreurs_par_horizon
+        except Exception as e:
+            raise ModelBuildingError(f"Error during cross-validation evaluation: {str(e)}")
+
     # compute the 24x12 monthly profile
     def fit_profile(self, series: pd.Series) -> np.ndarray:
         try:
@@ -485,22 +569,30 @@ class BuildModelsWaterTempHourly:
             raise ModelBuildingError(f"Error during profile fitting: {str(e)}")
 
     # compute 95% error bounds for each horizon
-    def fit_bounds(self, series: pd.Series, profile: np.ndarray) -> List[List[float]]:
+    def fit_bounds(
+        self,
+        series: pd.Series,
+        profile: np.ndarray,
+        cv_residuals: Optional[Dict[int, List[float]]] = None,
+    ) -> List[List[float]]:
         try:
             origins = series.index
             bounds = []
             # get errors (observed - predicted) for each horizon
             for h in range(1, self.horizon + 1):
-                predicted = hourly_forecast(series, profile, origins, h)
-                observed = series.reindex(origins + pd.Timedelta(hours=h)).to_numpy(dtype=float)
-                bounds.append(residual_bounds(observed - predicted, self.QUANTILES))
+                if cv_residuals is not None and len(cv_residuals.get(h, [])) >= 10:
+                    bounds.append(residual_bounds(cv_residuals[h], self.QUANTILES))
+                else:
+                    predicted = hourly_forecast(series, profile, origins, h)
+                    observed = series.reindex(origins + pd.Timedelta(hours=h)).to_numpy(dtype=float)
+                    bounds.append(residual_bounds(observed - predicted, self.QUANTILES))
             self._quantile_models = bounds
             return bounds
         except Exception as e:
             raise ModelBuildingError(f"Error during bounds fitting: {str(e)}")
 
     def save_to_json(self, output_path: Union[str, Path], model_dict: Optional[Dict] = None) -> Path:
-        """Save trained diurnal profile and parameters to a JSON file."""
+        """Save trained diurnal profile, parameters and metrics to a JSON file."""
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         data = model_dict or {
@@ -509,6 +601,7 @@ class BuildModelsWaterTempHourly:
                 "diurnal_profile": self._profile.tolist() if isinstance(self._profile, np.ndarray) else self._profile
             },
             "quantile_models": self._quantile_models,
+            "metrics": self._metrics,
         }
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
@@ -520,33 +613,48 @@ class BuildModelsWaterTempHourly:
         with open(filepath, "r", encoding="utf-8") as f:
             return json.load(f)
 
-    # run all 3 training steps and return model dict
-    def build_pipeline(self, output_path: Optional[Union[str, Path]] = None) -> Dict:
+    # run complete training steps and return model dict
+    def build_pipeline(
+        self,
+        output_path: Optional[Union[str, Path]] = None,
+        evaluate_cv: bool = True,
+        n_splits: int = 4,
+    ) -> Dict:
         try:
             print("Starting model building pipeline")
 
             # step 1: extract and clean data
-            print("Step 1/3: Extracting data")
+            print("Step 1/4: Extracting data")
             series = self.extract_data()
             print("Data extracted successfully\n")
 
-            # step 2: fit profile
-            print("Step 2/3: Fitting diurnal profile")
+            # step 2: cross-validation performance evaluation
+            cv_residuals = None
+            if evaluate_cv:
+                print(f"Step 2/4: Cross-validation performance evaluation ({n_splits} folds)")
+                metrics, cv_residuals = self.evaluate_cv(series, n_splits=n_splits)
+                print(f"CV evaluation completed (mean MAE: {metrics['mean_mae']:.3f} °C)\n")
+            else:
+                print("Step 2/4: Skipping cross-validation\n")
+
+            # step 3: fit profile on full data
+            print("Step 3/4: Fitting diurnal profile (final fit on full data)")
             profile = self.fit_profile(series)
             print("Diurnal profile fitted successfully\n")
 
-            # step 3: fit bounds
-            print("Step 3/3: Fitting confidence bounds")
-            bounds = self.fit_bounds(series, profile)
+            # step 4: fit bounds
+            print("Step 4/4: Fitting confidence bounds")
+            bounds = self.fit_bounds(series, profile, cv_residuals=cv_residuals)
             print("Confidence bounds fitted successfully\n")
 
             print("Pipeline completed successfully!")
 
-            # return params, profile and bounds
+            # return params, profile, bounds and metrics
             res = {
                 "params": {"cleaning": asdict(self.cleaning), "horizon": int(self.horizon)},
                 "models": {"diurnal_profile": profile.tolist()},
                 "quantile_models": bounds,
+                "metrics": self._metrics,
             }
             if output_path is not None:
                 self.save_to_json(output_path, res)
