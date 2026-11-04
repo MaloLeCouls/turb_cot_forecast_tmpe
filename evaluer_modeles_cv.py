@@ -39,19 +39,16 @@ CENTRES = {
     "marne": {
         "name": "Marne (Neuilly-sur-Marne)",
         "file_hourly": DATA_DIR / "marne" / "NEUILP124-PE-TMPE-I-H-O.json",
-        "file_daily": DATA_DIR / "marne" / "NEUILPEB-PP010-TMPE-I-J-MOY-V.json",
         "file_bulletins": DATA_DIR / "marne" / "meteo_bulletins_marne.json",
     },
     "seine": {
         "name": "Seine (Choisy-le-Roi)",
         "file_hourly": DATA_DIR / "seine" / "CHOISP122-PE-TMPE-I-H-O.json",
-        "file_daily": DATA_DIR / "seine" / "CHOISPEB-PP010-TMPE-I-J-MOY-V.json",
         "file_bulletins": DATA_DIR / "seine" / "meteo_bulletins_seine.json",
     },
     "oise": {
         "name": "Oise (Bassin de Ségur)",
         "file_hourly": DATA_DIR / "oise" / "SEGURAEB-SA-TMPE-I-H-O.json",
-        "file_daily": DATA_DIR / "oise" / "SEGURAEB-SA-TMPE-I-J-MOY-V.json",
         "file_bulletins": DATA_DIR / "oise" / "meteo_bulletins_oise.json",
     },
 }
@@ -112,7 +109,6 @@ def main():
     for bassin, c in CENTRES.items():
         print(f"\n>> CENTRE : {c['name'].upper()}")
         water_h = load_water(c["file_hourly"])
-        water_d = load_water(c["file_daily"])
         weather = load_weather(c["file_bulletins"])
 
         col = couleurs[bassin]

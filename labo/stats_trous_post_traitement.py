@@ -54,30 +54,6 @@ SERIES = [
         "cleaning": HOURLY_CLEANING,
         "time_unit": "heures",
     },
-    {
-        "center": "Marne (Neuilly)",
-        "freq": "D",
-        "freq_label": "Journalier",
-        "file": DATA_DIR / "marne" / "NEUILPEB-PP010-TMPE-I-J-MOY-V.json",
-        "cleaning": DAILY_CLEANING,
-        "time_unit": "jours",
-    },
-    {
-        "center": "Seine (Choisy)",
-        "freq": "D",
-        "freq_label": "Journalier",
-        "file": DATA_DIR / "seine" / "CHOISPEB-PP010-TMPE-I-J-MOY-V.json",
-        "cleaning": DAILY_CLEANING,
-        "time_unit": "jours",
-    },
-    {
-        "center": "Oise (Ségur)",
-        "freq": "D",
-        "freq_label": "Journalier",
-        "file": DATA_DIR / "oise" / "SEGURAEB-SA-TMPE-I-J-MOY-V.json",
-        "cleaning": DAILY_CLEANING,
-        "time_unit": "jours",
-    },
 ]
 
 def load_objects(filepath: Path) -> list[WaterTemp]:

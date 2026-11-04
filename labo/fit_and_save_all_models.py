@@ -27,19 +27,16 @@ CENTERS = {
     "marne": {
         "name": "Marne (Neuilly-sur-Marne)",
         "tag_hourly": "NEUILP124-PE-TMPE-I-H-O",
-        "tag_daily": "NEUILPEB-PP010-TMPE-I-J-MOY-V",
         "bulletins_file": "meteo_bulletins_marne.json",
     },
     "seine": {
         "name": "Seine (Choisy-le-Roi)",
         "tag_hourly": "CHOISP122-PE-TMPE-I-H-O",
-        "tag_daily": "CHOISPEB-PP010-TMPE-I-J-MOY-V",
         "bulletins_file": "meteo_bulletins_seine.json",
     },
     "oise": {
         "name": "Oise (Bassin de Ségur)",
         "tag_hourly": "SEGURAEB-SA-TMPE-I-H-O",
-        "tag_daily": "SEGURAEB-SA-TMPE-I-J-MOY-V",
         "bulletins_file": "meteo_bulletins_oise.json",
     },
 }

@@ -41,30 +41,6 @@ DATASETS_CONFIG = {
         "pas": "horaire",
         "freq": "1h",
     },
-    "MARNE_JOUR": {
-        "tag": "MARNE-TVAL-VALN-VALA-NEUILPC    PP010TEM   C -V",
-        "tag_fonctionnel": "NEUILPEB-PP010-TMPE-I-J-MOY-V",
-        "site": "Neuilly-sur-Marne",
-        "bassin": "Marne",
-        "pas": "journalier",
-        "freq": "1D",
-    },
-    "SEINE_JOUR": {
-        "tag": "SEINE-TVAL-VALN-VALA-CHOISPC    PP010TEM   C -V",
-        "tag_fonctionnel": "CHOISPEB-PP010-TMPE-I-J-MOY-V",
-        "site": "Choisy-le-Roi",
-        "bassin": "Seine",
-        "pas": "journalier",
-        "freq": "1D",
-    },
-    "OISE_JOUR": {
-        "tag": "OISE-TVAL-VALN-VALA-OISE ASEGUR     TEM   C -V",
-        "tag_fonctionnel": "SEGURAEB-SA-TMPE-I-J-MOY-V",
-        "site": "Ségur",
-        "bassin": "Oise",
-        "pas": "journalier",
-        "freq": "1D",
-    },
 }
 
 METEO_CONFIG = {
