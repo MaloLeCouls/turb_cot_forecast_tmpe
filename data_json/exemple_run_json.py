@@ -105,14 +105,13 @@ def main():
 
         # pipeline jour
         print("\n--- 2. PIPELINE JOURNALIER ---")
-        water_daily = load_water_series(c["id"], c["tag_daily"])
         weather_bulletins = load_weather_bulletins(c["id"], c["bulletins_file"])
-        print(f"  [Données] {len(water_daily):,} moyennes journalières d'eau ({c['tag_daily']})")
+        print(f"  [Données] {len(water_hourly):,} mesures horaires nettoyées et agrégées ({c['tag_hourly']})")
         print(f"  [Données] {len(weather_bulletins):,} prévisions météo (bulletins {c['bulletins_file']})")
 
-        # train
+        # train (input horaire, nettoyage horaire, moyennes jour, features J-1 et J-2)
         builder_d = BuildModelsWaterTempDaily(
-            water_temp_historic=water_daily,
+            water_temp_historic=water_hourly,
             weather_forecast_historic=weather_bulletins,
             horizon=7,
         )
@@ -120,9 +119,9 @@ def main():
         model_dict_d = builder_d.build_pipeline(output_path=model_path_d)
         print(f"  [Modèle]  Sauvegardé : {model_path_d}")
 
-        # predict
+        # predict le jour t0 (toutes les heures jusqu'à t0-1 sont disponibles, t0 est en cours)
         t0 = datetime(2026, 10, 25)
-        water_infer = [w for w in water_daily if w.measure_timestamp <= t0]
+        water_infer = [w for w in water_hourly if w.measure_timestamp < t0]
         bulletins_infer = [b for b in weather_bulletins if t0 - timedelta(days=3) <= b.production_timestamp <= t0 + timedelta(days=2)]
 
         predictor_d = PredictionWaterTempDaily(

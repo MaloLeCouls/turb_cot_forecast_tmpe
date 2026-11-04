@@ -668,4 +668,82 @@ class TestBuildModelsWaterTempDaily:
         assert len(loaded["models"]) == 7
         assert "scaler_mean" in loaded["models"][0]
         assert "scaler_scale" in loaded["models"][0]
+        assert "metrics" in loaded
+        assert loaded["metrics"]["cv_n_splits"] == 4
+        assert len(loaded["metrics"]["mae"]) == 7
+        assert builder.metrics is not None
+
+    def test_evaluate_cv_direct(self):
+        t0 = datetime(2025, 1, 1)
+        water = [
+            WaterTemp(
+                measure_timestamp=t0 + timedelta(days=i),
+                value=float(10.0 + 0.1 * i + 0.3 * np.sin(i)),
+            )
+            for i in range(60)
+        ]
+        forecasts = []
+        for i in range(60):
+            emission = t0 + timedelta(days=i, hours=13)
+            for target_offset in range(1, 9):
+                target_date = t0 + timedelta(days=i + target_offset)
+                forecasts.append(
+                    Weather(
+                        precipitation_sum=0.0,
+                        surface_temperature_celsius_max=15.0,
+                        measure_timestamp=target_date,
+                        surface_temperature_celsius_mean=float(12.0 + 0.2 * np.cos(i)),
+                        production_timestamp=emission,
+                    )
+                )
+
+        builder = BuildModelsWaterTempDaily(
+            water_temp_historic=water,
+            weather_forecast_historic=forecasts,
+            horizon=7,
+        )
+        builder.extract_data()
+        metrics, errors = builder.evaluate_cv(builder._clean_series, builder._bulletins, n_splits=3)
+        assert metrics["cv_n_splits"] == 3
+        assert len(metrics["horizons"]) == 7
+        assert len(metrics["mae"]) == 7
+        assert len(metrics["rmse"]) == 7
+        assert "mean_mae" in metrics
+
+    def test_journalier_hourly_input(self):
+        t0 = datetime(2025, 1, 1)
+        # 60 days * 24 hours of hourly data
+        water_h = [
+            WaterTemp(
+                measure_timestamp=t0 + timedelta(hours=i),
+                value=float(10.0 + 0.005 * i + 0.5 * np.sin(i / 12)),
+            )
+            for i in range(60 * 24)
+        ]
+        forecasts = []
+        for i in range(60):
+            emission = t0 + timedelta(days=i, hours=13)
+            for target_offset in range(1, 9):
+                target_date = t0 + timedelta(days=i + target_offset)
+                forecasts.append(
+                    Weather(
+                        precipitation_sum=0.0,
+                        surface_temperature_celsius_max=15.0,
+                        measure_timestamp=target_date,
+                        surface_temperature_celsius_mean=float(12.0 + 0.2 * np.cos(i)),
+                        production_timestamp=emission,
+                    )
+                )
+
+        builder = BuildModelsWaterTempDaily(
+            water_temp_historic=water_h,
+            weather_forecast_historic=forecasts,
+            horizon=7,
+        )
+        res = builder.build_pipeline()
+        assert len(res["models"]) == 7
+        assert res["params"]["features"] == ["air_prevu", "eau_t0_moins_1", "eau_t0_moins_2", "mois_sin", "mois_cos"]
+        for m in res["models"]:
+            assert len(m["scaler_mean"]) == 5
+            assert len(m["coef"]) == 5
 

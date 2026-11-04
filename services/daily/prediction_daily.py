@@ -7,11 +7,13 @@ import pandas as pd
 
 from turb_cot_forecast.utils.utils import (
     DAILY_CLEANING,
+    HOURLY_CLEANING,
     WaterTempCleaning,
     build_features_daily,
     bulletins_to_series,
     clean_water_temp,
     daily_features,
+    hourly_to_daily_series,
     water_temp_to_series,
 )
 from turb_cot_forecast.services.daily.process_data_daily import ProcessDataDaily
@@ -444,16 +446,22 @@ class PredictionWaterTempDaily:
         self._trained_models = params_and_models.get("models", [])
         self._quantile_models = params_and_models.get("quantile_models", [])
         self._features = self._model_params.get(
-            "features", ["air_prevu", "eau_t0", "eau_t0_moins_1", "mois_sin", "mois_cos"]
+            "features", ["air_prevu", "eau_t0_moins_1", "eau_t0_moins_2", "mois_sin", "mois_cos"]
         )
         self._water_temp_historic = water_temp_historic or []
         self._weather_forecast = weather_forecast or []
         self.max_impute_gap_days = max_impute_gap_days
         # empty attributes filled during prediction
+        self._t0 = None
         self._series = None
         self._bulletins = None
         self._features_df = None
         self._predictions = None
+
+    @property
+    def metrics(self) -> Optional[Dict]:
+        """Performance metrics saved with the model."""
+        return self._params_and_models.get("metrics")
 
     # build and clean the daily series and weather forecasts
     def preprocess_data(self):
@@ -465,36 +473,83 @@ class PredictionWaterTempDaily:
                     "weather_forecast cannot be empty. Lancer après l'enregistrement du bulletin de 13:00."
                 )
 
+            # check frequency of input: hourly vs daily
+            sample_diffs = pd.Series([o.measure_timestamp for o in self._water_temp_historic[:100]]).diff().dropna()
+            is_hourly = len(sample_diffs) > 0 and sample_diffs.median() < pd.Timedelta(hours=12)
+
             # rebuild cleaning rules from the model dict
             cleaning_params = self._model_params.get("cleaning")
             if cleaning_params:
                 valid_keys = {f.name for f in dataclasses.fields(WaterTempCleaning)}
                 cleaning = WaterTempCleaning(**{k: v for k, v in cleaning_params.items() if k in valid_keys})
             else:
-                cleaning = DAILY_CLEANING
+                cleaning = HOURLY_CLEANING if is_hourly else DAILY_CLEANING
 
             # convert objects to daily grid and clean values
-            series = water_temp_to_series(self._water_temp_historic, freq="D")
-            clean_series = clean_water_temp(series, cleaning)
-            t0 = clean_series.last_valid_index()
-            if t0 is None:
-                raise ValueError("No valid water temperature data after cleaning")
-
-            # impute T0 if missing at the end of the input series within max_impute_gap_days
-            last_day = clean_series.index[-1]
-            gap_days = int((last_day - t0) / pd.Timedelta(days=1))
-            if 0 < gap_days <= self.max_impute_gap_days:
-                clean_series.loc[last_day] = clean_series.loc[t0]
-                t0 = last_day
-
-            # impute T0 - 1 if missing with neutral inertia (T(T0-1) = T(T0))
-            t_minus_1 = t0 - pd.Timedelta(days=1)
-            if t_minus_1 not in clean_series.index or pd.isna(clean_series.loc[t_minus_1]):
-                clean_series.loc[t_minus_1] = clean_series.loc[t0]
-                clean_series = clean_series.sort_index()
+            if is_hourly:
+                clean_series = hourly_to_daily_series(self._water_temp_historic, cleaning=cleaning, verbose=False)
+            else:
+                series = water_temp_to_series(self._water_temp_historic, freq="D")
+                clean_series = clean_water_temp(series, cleaning, verbose=False)
 
             # read weather bulletins
             bulletins = bulletins_to_series(self._weather_forecast)
+
+            # Determine reference forecast date t0
+            if isinstance(bulletins.index, pd.MultiIndex):
+                t0_bulletin = bulletins.index.get_level_values(0).max()
+            elif not bulletins.empty:
+                t0_bulletin = bulletins.index.min() - pd.Timedelta(days=1)
+            else:
+                t0_bulletin = None
+
+            if "eau_t0" in self._features:
+                t0 = clean_series.last_valid_index()
+                if t0 is None:
+                    raise ValueError("No valid water temperature data after cleaning")
+                last_day = clean_series.index[-1]
+                gap_days = int((last_day - t0) / pd.Timedelta(days=1))
+                if 0 < gap_days <= self.max_impute_gap_days:
+                    clean_series.loc[last_day] = clean_series.loc[t0]
+                    t0 = last_day
+            else:
+                last_valid = clean_series.dropna().last_valid_index()
+                if last_valid is None:
+                    raise ValueError("No valid water temperature data after cleaning")
+                if t0_bulletin is not None:
+                    t0 = t0_bulletin
+                else:
+                    t0 = last_valid + pd.Timedelta(days=1)
+
+            # Ensure clean_series extends to t0
+            if t0 not in clean_series.index:
+                full_index = pd.date_range(clean_series.index.min(), t0, freq="D")
+                clean_series = clean_series.reindex(full_index)
+
+            # Impute t0 if model needs eau_t0 and t0 is missing
+            if "eau_t0" in self._features and pd.isna(clean_series.loc[t0]):
+                last_non_na = clean_series.dropna().last_valid_index()
+                if last_non_na is not None and (t0 - last_non_na) <= pd.Timedelta(days=self.max_impute_gap_days):
+                    clean_series.loc[t0] = clean_series.loc[last_non_na]
+
+            # Impute t0 - 1 if missing with neutral inertia
+            t_minus_1 = t0 - pd.Timedelta(days=1)
+            if t_minus_1 not in clean_series.index or pd.isna(clean_series.loc[t_minus_1]):
+                valid_before = clean_series.loc[:t_minus_1].dropna()
+                if not valid_before.empty and (t_minus_1 - valid_before.index[-1]) <= pd.Timedelta(days=self.max_impute_gap_days):
+                    clean_series.loc[t_minus_1] = valid_before.iloc[-1]
+                elif "eau_t0" in self._features and t0 in clean_series.index and pd.notna(clean_series.loc[t0]):
+                    clean_series.loc[t_minus_1] = clean_series.loc[t0]
+
+            # Impute t0 - 2 if missing with neutral inertia
+            t_minus_2 = t0 - pd.Timedelta(days=2)
+            if t_minus_2 not in clean_series.index or pd.isna(clean_series.loc[t_minus_2]):
+                if t_minus_1 in clean_series.index and pd.notna(clean_series.loc[t_minus_1]):
+                    clean_series.loc[t_minus_2] = clean_series.loc[t_minus_1]
+
+            clean_series = clean_series.sort_index()
+
+            self._t0 = t0
             self._series = clean_series
             self._bulletins = bulletins
             return clean_series, bulletins
@@ -508,18 +563,23 @@ class PredictionWaterTempDaily:
             if self._series is None or self._bulletins is None:
                 raise ValueError("Data not preprocessed. Call preprocess_data() first.")
 
-            # reference date T0 is the last valid water measurement date
-            t0 = self._series.last_valid_index()
+            # reference date T0 is the forecast reference date
+            t0 = self._t0 or self._series.last_valid_index()
             rows = []
 
             # compute features for each forecast horizon (h = 1 to 7 days)
             for h in range(1, self.HORIZON + 1):
-                # compute the 5 features table for horizon h
-                df_h = daily_features(self._series, self._bulletins, horizon=h)
+                # compute the features table for horizon h
+                df_h = daily_features(
+                    self._series,
+                    self._bulletins,
+                    horizon=h,
+                    include_t0=("eau_t0" in self._features),
+                )
                 if t0 not in df_h.index:
                     raise ValueError(f"T0 ({t0.strftime('%Y-%m-%d')}) not found in features index.")
 
-                # extract the 5 predictive features at T0
+                # extract the predictive features at T0
                 row = df_h.loc[t0, self._features]
 
                 # check that the weather forecast contains the target day T0 + h
@@ -559,7 +619,7 @@ class PredictionWaterTempDaily:
             if self._features_df is None:
                 raise ValueError("Features not built. Call build_features_daily() first.")
 
-            t0 = self._series.last_valid_index()
+            t0 = self._t0 or self._series.last_valid_index()
             preds_rows = []
             for h in range(1, self.HORIZON + 1):
                 m = self._trained_models[h - 1]
@@ -589,8 +649,11 @@ class PredictionWaterTempDaily:
             if self._predictions is None:
                 raise ValueError("Predictions not available. Call predict_with_confidence_intervals() first.")
 
-            t0 = self._series.last_valid_index()
-            prediction_date = t0 + pd.Timedelta(days=1)
+            t0 = self._t0 or self._series.last_valid_index()
+            if "eau_t0" in self._features:
+                prediction_date = t0 + pd.Timedelta(days=1)
+            else:
+                prediction_date = t0
             prediction_objects = []
 
             for row in self._predictions.itertuples():

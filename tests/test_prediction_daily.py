@@ -12,7 +12,7 @@ from turb_cot_forecast.services.daily.prediction_daily import (
 from turb_cot_forecast.schemas.data_pred import Pred
 from turb_cot_forecast.schemas.data_water_temp import WaterTemp
 from turb_cot_forecast.schemas.data_weather import Weather
-from turb_cot_forecast.utils.utils import DAILY_CLEANING
+from turb_cot_forecast.utils.utils import DAILY_CLEANING, HOURLY_CLEANING
 
 
 class TestPredictionDaily:
@@ -406,4 +406,51 @@ class TestPredictionWaterTempDaily:
         preds = predicteur.prediction_pipeline()
         assert len(preds) == 7
         assert np.isclose(preds[0].pred, 11.5)
+
+    def test_journalier_nouveau_modele_j_moins_1_2_horaire(self):
+        """Test daily prediction with hourly input, running on day J without needing J0."""
+        t0 = datetime(2025, 7, 14)
+        # Hourly data available up to 2025-07-13 23:00 (J-1 completed)
+        # J-2 has mean 20.0, J-1 has mean 21.0
+        start = t0 - timedelta(days=5)
+        water_h = []
+        cur = start
+        while cur < t0:
+            val = 20.0 if cur.date() == (t0 - timedelta(days=2)).date() else (21.0 if cur.date() == (t0 - timedelta(days=1)).date() else 19.0)
+            water_h.append(WaterTemp(measure_timestamp=cur, value=val + 0.05 * np.sin(cur.hour)))
+            cur += timedelta(hours=1)
+
+        # Bulletins emitted on day J (t0) at 13:00 for targets J+1 to J+7
+        forecasts = [
+            Weather(
+                precipitation_sum=0.0,
+                surface_temperature_celsius_max=25.0,
+                measure_timestamp=t0 + timedelta(days=h),
+                surface_temperature_celsius_mean=20.0,
+                production_timestamp=t0 + timedelta(hours=13),
+            )
+            for h in range(1, 8)
+        ]
+
+        # Model with new features [air_prevu, eau_t0_moins_1, eau_t0_moins_2, mois_sin, mois_cos]
+        # Identity on eau_t0_moins_1 (coef on index 1 is 1.0)
+        modele = {
+            "params": {
+                "cleaning": asdict(HOURLY_CLEANING),
+                "horizon": 7,
+                "features": ["air_prevu", "eau_t0_moins_1", "eau_t0_moins_2", "mois_sin", "mois_cos"],
+            },
+            "models": [{"coef": [0.0, 1.0, 0.0, 0.0, 0.0], "intercept": 0.0} for _ in range(7)],
+            "quantile_models": [[-0.5, 0.5] for _ in range(7)],
+        }
+        predicteur = PredictionWaterTempDaily(
+            params_and_models=modele,
+            water_temp_historic=water_h,
+            weather_forecast=forecasts,
+        )
+        preds = predicteur.prediction_pipeline()
+        assert len(preds) == 7
+        assert preds[0].predicted_date == t0 + timedelta(days=1)
+        assert preds[0].prediction_date == t0
+        assert np.isclose(preds[0].pred, 21.0, atol=0.05)
 

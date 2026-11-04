@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Dict, Tuple, Optional, List, Union
 from dataclasses import asdict
+from datetime import datetime
 import pickle
 from lightgbm import LGBMRegressor
 from sklearn.model_selection import TimeSeriesSplit
@@ -12,11 +13,13 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from turb_cot_forecast.utils.utils import (
     DAILY_CLEANING,
+    HOURLY_CLEANING,
     WaterTempCleaning,
     build_features_daily,
     bulletins_to_series,
     clean_water_temp,
     daily_features,
+    hourly_to_daily_series,
     residual_bounds,
     search_optuna,
     selection_features,
@@ -464,7 +467,7 @@ class BuildModelsDaily:
 class BuildModelsWaterTempDaily:
     """Class for building and training daily water temperature models."""
 
-    FEATURES = ["air_prevu", "eau_t0", "eau_t0_moins_1", "mois_sin", "mois_cos"]
+    FEATURES = ["air_prevu", "eau_t0_moins_1", "eau_t0_moins_2", "mois_sin", "mois_cos"]
     QUANTILES = (0.025, 0.975)
 
     # store input data and settings
@@ -472,7 +475,7 @@ class BuildModelsWaterTempDaily:
         self,
         water_temp_historic: List[WaterTemp],
         weather_forecast_historic: List[Weather],
-        cleaning: WaterTempCleaning = DAILY_CLEANING,
+        cleaning: WaterTempCleaning = HOURLY_CLEANING,
         horizon: int = 7,
     ):
         self._water_temp_historic = water_temp_historic or []
@@ -480,9 +483,17 @@ class BuildModelsWaterTempDaily:
         self.cleaning = cleaning
         self.horizon = horizon
         # empty attributes filled during training
+        self._clean_series = None
+        self._bulletins = None
         self._tables = None
         self._models = None
         self._quantile_models = None
+        self._metrics = None
+
+    @property
+    def metrics(self) -> Optional[Dict]:
+        """Performance metrics computed by cross-validation."""
+        return self._metrics
 
     # build and clean daily series and feature tables
     def extract_data(self) -> Dict[int, pd.DataFrame]:
@@ -492,10 +503,24 @@ class BuildModelsWaterTempDaily:
             if not self._weather_forecast_historic:
                 raise ValueError("weather_forecast_historic cannot be empty")
 
-            # convert objects to daily grid and clean values
-            series = water_temp_to_series(self._water_temp_historic, freq="D")
-            clean_series = clean_water_temp(series, self.cleaning)
+            # check frequency of input: hourly vs daily
+            sample_diffs = pd.Series([o.measure_timestamp for o in self._water_temp_historic[:100]]).diff().dropna()
+            is_hourly = len(sample_diffs) > 0 and sample_diffs.median() < pd.Timedelta(hours=12)
+
+            if is_hourly:
+                clean_series = hourly_to_daily_series(
+                    self._water_temp_historic,
+                    cleaning=self.cleaning if self.cleaning.spike_guard else HOURLY_CLEANING,
+                    verbose=False,
+                )
+            else:
+                series = water_temp_to_series(self._water_temp_historic, freq="D")
+                clean_series = clean_water_temp(series, self.cleaning, verbose=False)
+
             bulletins = bulletins_to_series(self._weather_forecast_historic)
+
+            self._clean_series = clean_series
+            self._bulletins = bulletins
 
             # prepare 5 features and target for each horizon
             tables = {}
@@ -508,6 +533,100 @@ class BuildModelsWaterTempDaily:
             return tables
         except Exception as e:
             raise ModelBuildingError(f"Error during data extraction: {str(e)}")
+
+    def evaluate_cv(
+        self,
+        clean_series: pd.Series,
+        bulletins: pd.Series,
+        n_splits: int = 4,
+        max_years: Optional[int] = 5,
+    ) -> Tuple[Dict, Dict[int, List[float]]]:
+        """Evaluate out-of-sample forecast performance using TimeSeriesSplit CV.
+
+        Args:
+            clean_series: Cleaned daily water temperature series.
+            bulletins: Air temperature forecast bulletins series.
+            n_splits: Number of time-series cross-validation splits.
+            max_years: If provided and data allows, evaluates CV on the last `max_years` of data.
+
+        Returns:
+            Tuple of (metrics_dict, errors_by_horizon_dict).
+        """
+        try:
+            clean = clean_series.dropna()
+            if max_years is not None and not clean.empty:
+                end = clean.last_valid_index()
+                start_cv = end - pd.DateOffset(years=max_years)
+                sub = clean[clean.index >= start_cv]
+                if len(sub) >= (n_splits + 1) * 10:
+                    clean = sub
+
+            horizons = list(range(1, self.horizon + 1))
+            erreurs_par_horizon: Dict[int, List[float]] = {h: [] for h in horizons}
+
+            if len(clean) >= (n_splits + 1) * 10:
+                tscv = TimeSeriesSplit(n_splits=n_splits)
+                for train_idx, test_idx in tscv.split(clean):
+                    s_train = clean.iloc[train_idx]
+                    s_test = clean.iloc[test_idx]
+
+                    for h in horizons:
+                        # Train fold pipeline
+                        df_train = daily_features(s_train, bulletins, horizon=h)
+                        df_train["y"] = s_train.shift(-h)
+                        df_train = df_train.dropna()
+                        if len(df_train) < 10:
+                            continue
+
+                        pipe = Pipeline([
+                            ("scaler", StandardScaler()),
+                            ("regressor", LinearRegression()),
+                        ])
+                        pipe.fit(df_train[self.FEATURES], df_train["y"])
+
+                        # Evaluate on test fold
+                        df_test = daily_features(s_test, bulletins, horizon=h)
+                        df_test["y"] = s_test.shift(-h)
+                        df_test = df_test.dropna()
+                        if df_test.empty:
+                            continue
+
+                        y_pred = pipe.predict(df_test[self.FEATURES])
+                        residus = df_test["y"].to_numpy(dtype=float) - y_pred
+                        valid = residus[np.isfinite(residus)]
+                        erreurs_par_horizon[h].extend(valid.tolist())
+
+            maes = []
+            rmses = []
+            q_lows = []
+            q_highs = []
+            for h in horizons:
+                errs = np.array(erreurs_par_horizon[h], dtype=float)
+                if len(errs) > 0:
+                    maes.append(round(float(np.mean(np.abs(errs))), 4))
+                    rmses.append(round(float(np.sqrt(np.mean(np.square(errs)))), 4))
+                    q_lows.append(round(float(np.quantile(errs, self.QUANTILES[0])), 4))
+                    q_highs.append(round(float(np.quantile(errs, self.QUANTILES[1])), 4))
+                else:
+                    maes.append(0.0)
+                    rmses.append(0.0)
+                    q_lows.append(0.0)
+                    q_highs.append(0.0)
+
+            metrics = {
+                "cv_n_splits": n_splits,
+                "horizons": horizons,
+                "mae": maes,
+                "rmse": rmses,
+                "q_low": q_lows,
+                "q_high": q_highs,
+                "mean_mae": round(float(np.mean(maes)), 4) if maes else 0.0,
+                "mean_rmse": round(float(np.mean(rmses)), 4) if rmses else 0.0,
+            }
+            self._metrics = metrics
+            return metrics, erreurs_par_horizon
+        except Exception as e:
+            raise ModelBuildingError(f"Error during cross-validation evaluation: {str(e)}")
 
     # fit one linear regression per horizon with StandardScaler pipeline and extract weights
     def train_models(self, tables: Dict[int, pd.DataFrame]) -> List[Dict]:
@@ -534,25 +653,33 @@ class BuildModelsWaterTempDaily:
             raise ModelBuildingError(f"Error during model training: {str(e)}")
 
     # compute 95% error bounds for each horizon
-    def fit_bounds(self, tables: Dict[int, pd.DataFrame], models: List[Dict]) -> List[List[float]]:
+    def fit_bounds(
+        self,
+        tables: Dict[int, pd.DataFrame],
+        models: List[Dict],
+        cv_residuals: Optional[Dict[int, List[float]]] = None,
+    ) -> List[List[float]]:
         try:
             bounds = []
             for h in range(1, self.horizon + 1):
-                table = tables[h]
-                m = models[h - 1]
-                feat = table[self.FEATURES].to_numpy(dtype=float)
-                if "scaler_mean" in m and "scaler_scale" in m:
-                    feat = (feat - np.array(m["scaler_mean"], dtype=float)) / np.array(m["scaler_scale"], dtype=float)
-                y_pred = m["intercept"] + np.dot(feat, m["coef"])
-                residuals = table["y"].to_numpy(dtype=float) - y_pred
-                bounds.append(residual_bounds(residuals, self.QUANTILES))
+                if cv_residuals is not None and len(cv_residuals.get(h, [])) >= 10:
+                    bounds.append(residual_bounds(cv_residuals[h], self.QUANTILES))
+                else:
+                    table = tables[h]
+                    m = models[h - 1]
+                    feat = table[self.FEATURES].to_numpy(dtype=float)
+                    if "scaler_mean" in m and "scaler_scale" in m:
+                        feat = (feat - np.array(m["scaler_mean"], dtype=float)) / np.array(m["scaler_scale"], dtype=float)
+                    y_pred = m["intercept"] + np.dot(feat, m["coef"])
+                    residuals = table["y"].to_numpy(dtype=float) - y_pred
+                    bounds.append(residual_bounds(residuals, self.QUANTILES))
             self._quantile_models = bounds
             return bounds
         except Exception as e:
             raise ModelBuildingError(f"Error during bounds fitting: {str(e)}")
 
     def save_to_json(self, output_path: Union[str, Path], model_dict: Optional[Dict] = None) -> Path:
-        """Save trained models and parameters to a JSON file."""
+        """Save trained models, parameters and metrics to a JSON file."""
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         data = model_dict or {
@@ -563,6 +690,7 @@ class BuildModelsWaterTempDaily:
             },
             "models": self._models,
             "quantile_models": self._quantile_models,
+            "metrics": self._metrics,
         }
         with open(path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
@@ -574,24 +702,40 @@ class BuildModelsWaterTempDaily:
         with open(filepath, "r", encoding="utf-8") as f:
             return json.load(f)
 
-    # run all 3 training steps and return model dict
-    def build_pipeline(self, output_path: Optional[Union[str, Path]] = None) -> Dict:
+    # run complete training steps and return model dict
+    def build_pipeline(
+        self,
+        output_path: Optional[Union[str, Path]] = None,
+        evaluate_cv: bool = True,
+        n_splits: int = 4,
+    ) -> Dict:
         try:
             print("Starting model building pipeline")
 
             # step 1: extract and clean data
-            print("Step 1/3: Extracting data")
+            print("Step 1/4: Extracting data")
             tables = self.extract_data()
             print("Data extracted successfully\n")
 
-            # step 2: train daily models
-            print("Step 2/3: Training daily models")
+            # step 2: evaluate CV performance
+            cv_residuals = None
+            if evaluate_cv and self._clean_series is not None and self._bulletins is not None:
+                print(f"Step 2/4: Cross-validation performance evaluation ({n_splits} folds)")
+                metrics, cv_residuals = self.evaluate_cv(
+                    self._clean_series, self._bulletins, n_splits=n_splits
+                )
+                print(f"CV evaluation completed (mean MAE: {metrics['mean_mae']:.3f} °C)\n")
+            else:
+                print("Step 2/4: Skipping cross-validation\n")
+
+            # step 3: train daily models (final fit on full data)
+            print("Step 3/4: Training daily models (final fit on full data)")
             models = self.train_models(tables)
             print("Daily models trained successfully\n")
 
-            # step 3: fit bounds
-            print("Step 3/3: Fitting confidence bounds")
-            bounds = self.fit_bounds(tables, models)
+            # step 4: fit bounds
+            print("Step 4/4: Fitting confidence bounds")
+            bounds = self.fit_bounds(tables, models, cv_residuals=cv_residuals)
             print("Confidence bounds fitted successfully\n")
 
             print("Pipeline completed successfully!")
@@ -603,6 +747,7 @@ class BuildModelsWaterTempDaily:
                 },
                 "models": models,
                 "quantile_models": bounds,
+                "metrics": self._metrics,
             }
             if output_path is not None:
                 self.save_to_json(output_path, res)

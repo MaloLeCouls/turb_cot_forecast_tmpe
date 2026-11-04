@@ -100,18 +100,16 @@ def main():
 
         # -------------------------------------------------------------
         # B. PIPELINE JOURNALIER (avec StandardScaler & Bulletins Météo)
+        # Utilise l'input horaire nettoyé pour calculer les moyennes journalières
+        # et les features J-1 et J-2
         # -------------------------------------------------------------
-        tag_d = center_info["tag_daily"]
         bulletins_file = center_info["bulletins_file"]
-        print(f"Chargement journalier : {tag_d}...")
-        water_d = load_water_data(center_id, tag_d)
-        print(f"  -> {len(water_d):,} points d'eau chargés.")
         print(f"Chargement bulletins météo : {bulletins_file}...")
         weather_d = load_weather_bulletins(center_id, bulletins_file)
         print(f"  -> {len(weather_d):,} prévisions météo chargées.")
 
         builder_d = BuildModelsWaterTempDaily(
-            water_temp_historic=water_d,
+            water_temp_historic=water_h,
             weather_forecast_historic=weather_d,
             horizon=7,
         )
@@ -139,10 +137,10 @@ def main():
                 "horizon": f"J+{h_idx}",
                 "air_prevu_beta": coefs[0],
                 "air_prevu_raw": coefs_raw[0],
-                "eau_t0_beta": coefs[1],
-                "eau_t0_raw": coefs_raw[1],
-                "eau_t0_m1_beta": coefs[2],
-                "eau_t0_m1_raw": coefs_raw[2],
+                "eau_t0_m1_beta": coefs[1],
+                "eau_t0_m1_raw": coefs_raw[1],
+                "eau_t0_m2_beta": coefs[2],
+                "eau_t0_m2_raw": coefs_raw[2],
                 "sin_beta": coefs[3],
                 "cos_beta": coefs[4],
                 "intercept_std": intercept,
@@ -156,12 +154,12 @@ def main():
     print("\n" + "=" * 80)
     print("COEFFICIENTS NORMALISÉS (BETA STANDARDISÉS) - COMPARAISON DIRECTE")
     print("=" * 80)
-    print(df_summary[["centre", "horizon", "air_prevu_beta", "eau_t0_beta", "eau_t0_m1_beta", "sin_beta", "cos_beta"]].to_string(index=False))
+    print(df_summary[["centre", "horizon", "air_prevu_beta", "eau_t0_m1_beta", "eau_t0_m2_beta", "sin_beta", "cos_beta"]].to_string(index=False))
 
     print("\n" + "=" * 80)
     print("COEFFICIENTS BRUTS (NON-STANDARDISÉS) - FORMULE PHYSIQUE (°C)")
     print("=" * 80)
-    print(df_summary[["centre", "horizon", "intercept_raw", "air_prevu_raw", "eau_t0_raw", "eau_t0_m1_raw"]].to_string(index=False))
+    print(df_summary[["centre", "horizon", "intercept_raw", "air_prevu_raw", "eau_t0_m1_raw", "eau_t0_m2_raw"]].to_string(index=False))
 
     print("\n" + "=" * 80)
     print("STATISTIQUES DU SCALER (MOYENNE & ÉCART-TYPE D'APPRENTISSAGE) - HORIZON J+1")

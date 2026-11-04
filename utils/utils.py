@@ -3,7 +3,7 @@ import pandas as pd
 import numpy as np
 from lightgbm import LGBMRegressor
 import optuna
-from typing import List
+from typing import List, Optional
 from turb_cot_forecast.schemas.data_water_temp import WaterTemp
 from turb_cot_forecast.schemas.data_weather import Weather
 from turb_cot_forecast.schemas.data_pred import Pred
@@ -456,6 +456,7 @@ class WaterTempCleaning:
     spike_jump_c: float = 0.35   # min jump from both neighbors (°C)
     spike_window: int = 7        # rolling median window size
     flatline_min_run: int = 48   # number of identical values in a row
+    near_zero_c: Optional[float] = None  # retro-compatibility with legacy PrevTeau rules
 
 # default settings for hourly and daily data
 HOURLY_CLEANING = WaterTempCleaning()
@@ -628,8 +629,29 @@ def bulletins_to_series(forecasts: List[Weather]) -> pd.Series:
     return df.set_index("cible")["temp"].astype(float)
 
 
-# build the 5 daily feature columns for target horizon
-def daily_features(water: pd.Series, bulletins: pd.Series, horizon: int) -> pd.DataFrame:
+# convert hourly water temperature objects to cleaned daily mean series
+def hourly_to_daily_series(
+    objects: List[WaterTemp],
+    cleaning: WaterTempCleaning = HOURLY_CLEANING,
+    verbose: bool = False,
+) -> pd.Series:
+    """Process hourly water temperature measurements through the hourly cleaning pipeline
+
+    and aggregate to daily mean series.
+    """
+    series_h = water_temp_to_series(objects, freq="h")
+    clean_h = clean_water_temp(series_h, cleaning, verbose=verbose)
+    clean_d = clean_h.resample("D").mean()
+    return clean_d
+
+
+# build the daily feature columns for target horizon
+def daily_features(
+    water: pd.Series,
+    bulletins: pd.Series,
+    horizon: int,
+    include_t0: bool = False,
+) -> pd.DataFrame:
     t0 = water.index
     cible = t0 + pd.Timedelta(days=horizon)
     mois = cible.month - 1
@@ -637,16 +659,20 @@ def daily_features(water: pd.Series, bulletins: pd.Series, horizon: int) -> pd.D
         air_prevu = bulletins.reindex(pd.MultiIndex.from_arrays([t0, cible])).to_numpy()
     else:
         air_prevu = bulletins.reindex(cible).to_numpy()
-    return pd.DataFrame(
-        {
-            "air_prevu": air_prevu,
-            "eau_t0": water.to_numpy(),
-            "eau_t0_moins_1": water.shift(1).to_numpy(),
-            "mois_sin": np.sin(2 * np.pi * mois / 12),
-            "mois_cos": np.cos(2 * np.pi * mois / 12),
-        },
-        index=t0,
-    )
+
+    data = {
+        "air_prevu": air_prevu,
+    }
+    if include_t0:
+        data["eau_t0"] = water.to_numpy()
+        data["eau_t0_moins_1"] = water.shift(1).to_numpy()
+    else:
+        data["eau_t0_moins_1"] = water.shift(1).to_numpy()
+        data["eau_t0_moins_2"] = water.shift(2).to_numpy()
+
+    data["mois_sin"] = np.sin(2 * np.pi * mois / 12)
+    data["mois_cos"] = np.cos(2 * np.pi * mois / 12)
+    return pd.DataFrame(data, index=t0)
 
 
 # serialize list of predictions to json string

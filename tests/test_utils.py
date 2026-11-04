@@ -651,16 +651,16 @@ class TestWaterTempDaily:
         assert serie.loc[pd.Timestamp("2025-07-15")] == 21.4
 
         # test daily_features with real weather series
-        index = pd.date_range("2025-07-13", "2025-07-14", freq="D")
-        water = pd.Series([20.0, 21.0], index=index)
+        index = pd.date_range("2025-07-12", "2025-07-14", freq="D")
+        water = pd.Series([19.0, 20.0, 21.0], index=index)
         features = daily_features(water, serie, horizon=1)
         row = features.loc["2025-07-14"].to_numpy()
-        expected = [21.4, 21.0, 20.0, 0.0, -1.0]
+        expected = [21.4, 20.0, 19.0, 0.0, -1.0]
         assert row == pytest.approx(expected, abs=1e-9)
 
     def test_daily_features_ligne(self):
-        index = pd.date_range("2025-07-13", "2025-07-14", freq="D")
-        water = pd.Series([20.0, 21.0], index=index)
+        index = pd.date_range("2025-07-12", "2025-07-14", freq="D")
+        water = pd.Series([19.0, 20.0, 21.0], index=index)
         bulletins = pd.Series(
             [21.4],
             index=pd.MultiIndex.from_tuples(
@@ -670,8 +670,19 @@ class TestWaterTempDaily:
         )
         features = daily_features(water, bulletins, horizon=1)
         row = features.loc["2025-07-14"].to_numpy()
-        expected = [21.4, 21.0, 20.0, 0.0, -1.0]
+        expected = [21.4, 20.0, 19.0, 0.0, -1.0]
         assert row == pytest.approx(expected, abs=1e-9)
+
+    def test_hourly_to_daily_series(self):
+        from datetime import timedelta
+        from turb_cot_forecast.utils.utils import hourly_to_daily_series
+        base = datetime(2025, 1, 1, 0, 0)
+        # 48 hours of varying temperature (to avoid flatline detection)
+        objs = [WaterTemp(measure_timestamp=base + timedelta(hours=i), value=15.0 + 0.1 * np.sin(i)) for i in range(48)]
+        d_series = hourly_to_daily_series(objs)
+        assert len(d_series) == 2
+        assert d_series.iloc[0] == pytest.approx(15.0, abs=0.1)
+        assert d_series.iloc[1] == pytest.approx(15.0, abs=0.1)
 
     def test_preds_to_json(self):
         p1 = Pred(
