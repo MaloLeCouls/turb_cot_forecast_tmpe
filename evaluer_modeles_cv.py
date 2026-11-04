@@ -108,10 +108,10 @@ def tracer_graphique_mae(data_horaire: dict, data_journalier: dict):
             marker=st["marker"],
             lw=2.2,
             ms=5,
-            label=f"{name} (Moy. = {np.mean(maes):.3f} °C)",
+            label=st["name"],
         )
 
-    ax1.set_title("Modèles Horaires TMPE (H+1 à H+24) - MAE", fontsize=12, fontweight="bold")
+    ax1.set_title("Modèles Horaires TMPE - MAE", fontsize=12, fontweight="bold")
     ax1.set_xlabel("Horizon de prévision (heures)", fontsize=11)
     ax1.set_ylabel("Erreur absolue moyenne - MAE (°C)", fontsize=11)
     ax1.set_xticks([1, 3, 6, 9, 12, 15, 18, 21, 24])
@@ -122,7 +122,7 @@ def tracer_graphique_mae(data_horaire: dict, data_journalier: dict):
     ax1.grid(True, which="minor", linestyle=":", alpha=0.2)
     ax1.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="#cccccc", fontsize=9.5)
 
-    # 2. JOURNALIER (J+1 à J+7) - Échelle ultra-resserrée [0.215 - 0.795] °C & Annotations
+    # 2. JOURNALIER (J+1 à J+7) - Échelle affinée
     for bassin, (name, horizons, maes) in data_journalier.items():
         st = styles[bassin]
         ax2.plot(
@@ -133,41 +133,10 @@ def tracer_graphique_mae(data_horaire: dict, data_journalier: dict):
             marker=st["marker"],
             lw=2.5,
             ms=6,
-            label=f"{name} (Moy. = {np.mean(maes):.3f} °C | J+1: {maes[0]:.3f} °C, J+7: {maes[-1]:.3f} °C)",
+            label=st["name"],
         )
 
-    # Annotations explicites à J+1 et J+7 pour lever toute ambiguïté visuelle
-    y_offsets_j1 = {"marne": +0.007, "oise": 0.0, "seine": -0.009}
-    y_offsets_j7 = {"seine": +0.007, "marne": 0.0, "oise": -0.008}
-
-    for bassin, (name, horizons, maes) in data_journalier.items():
-        st = styles[bassin]
-        # J+1
-        val_j1 = maes[0]
-        off_1 = y_offsets_j1.get(bassin, 0.0)
-        ax2.annotate(
-            f"{st['name']}: {val_j1:.3f}°C",
-            xy=(1, val_j1),
-            xytext=(1.25, val_j1 + off_1),
-            fontsize=8.5,
-            fontweight="bold",
-            color=st["color"],
-            arrowprops=dict(arrowstyle="->", color=st["color"], lw=0.8),
-        )
-        # J+7
-        val_j7 = maes[-1]
-        off_7 = y_offsets_j7.get(bassin, 0.0)
-        ax2.annotate(
-            f"{st['name']}: {val_j7:.3f}°C",
-            xy=(7, val_j7),
-            xytext=(5.6, val_j7 + off_7),
-            fontsize=8.5,
-            fontweight="bold",
-            color=st["color"],
-            arrowprops=dict(arrowstyle="->", color=st["color"], lw=0.8),
-        )
-
-    ax2.set_title("Modèles Journaliers TMPE (J+1 à J+7) - MAE (Zoom ultra-précis)", fontsize=12, fontweight="bold")
+    ax2.set_title("Modèles Journaliers TMPE - MAE", fontsize=12, fontweight="bold")
     ax2.set_xlabel("Horizon de prévision (jours)", fontsize=11)
     ax2.set_ylabel("Erreur absolue moyenne - MAE (°C)", fontsize=11)
     ax2.set_xticks(range(1, 8))
@@ -178,7 +147,7 @@ def tracer_graphique_mae(data_horaire: dict, data_journalier: dict):
     ax2.set_yticks(np.arange(0.22, 0.80, 0.01), minor=True)
     ax2.grid(True, which="major", linestyle="--", alpha=0.5)
     ax2.grid(True, which="minor", linestyle=":", alpha=0.2)
-    ax2.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="#cccccc", fontsize=9.2)
+    ax2.legend(loc="upper left", frameon=True, facecolor="white", edgecolor="#cccccc", fontsize=9.5)
 
     fig.suptitle("Erreurs Absolues Moyennes (MAE) - 3 Centres (Marne, Seine, Oise)", fontsize=13, fontweight="bold", y=0.98)
     fig.tight_layout()
