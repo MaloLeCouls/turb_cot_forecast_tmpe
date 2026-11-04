@@ -634,14 +634,19 @@ def hourly_to_daily_series(
     objects: List[WaterTemp],
     cleaning: WaterTempCleaning = HOURLY_CLEANING,
     verbose: bool = False,
+    min_hours: int = 18,
 ) -> pd.Series:
     """Process hourly water temperature measurements through the hourly cleaning pipeline
-
     and aggregate to daily mean series.
+
+    A day is only valid if it contains at least min_hours valid measurements (default 18h / 75%).
+    Days with fewer than min_hours valid hours are set to NaN.
     """
     series_h = water_temp_to_series(objects, freq="h")
     clean_h = clean_water_temp(series_h, cleaning, verbose=verbose)
-    clean_d = clean_h.resample("D").mean()
+    counts = clean_h.resample("D").count()
+    means = clean_h.resample("D").mean()
+    clean_d = means.where(counts >= min_hours)
     return clean_d
 
 

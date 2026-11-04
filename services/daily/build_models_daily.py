@@ -477,11 +477,13 @@ class BuildModelsWaterTempDaily:
         weather_forecast_historic: List[Weather],
         cleaning: WaterTempCleaning = HOURLY_CLEANING,
         horizon: int = 7,
+        min_hours: int = 18,
     ):
         self._water_temp_historic = water_temp_historic or []
         self._weather_forecast_historic = weather_forecast_historic or []
         self.cleaning = cleaning
         self.horizon = horizon
+        self.min_hours = min_hours
         # empty attributes filled during training
         self._clean_series = None
         self._bulletins = None
@@ -512,6 +514,7 @@ class BuildModelsWaterTempDaily:
                     self._water_temp_historic,
                     cleaning=self.cleaning if self.cleaning.spike_guard else HOURLY_CLEANING,
                     verbose=False,
+                    min_hours=self.min_hours,
                 )
             else:
                 series = water_temp_to_series(self._water_temp_historic, freq="D")
@@ -687,6 +690,7 @@ class BuildModelsWaterTempDaily:
                 "cleaning": asdict(self.cleaning),
                 "horizon": self.horizon,
                 "features": self.FEATURES,
+                "min_hours": self.min_hours,
             },
             "models": self._models,
             "quantile_models": self._quantile_models,

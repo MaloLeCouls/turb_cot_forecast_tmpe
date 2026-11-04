@@ -684,6 +684,21 @@ class TestWaterTempDaily:
         assert d_series.iloc[0] == pytest.approx(15.0, abs=0.1)
         assert d_series.iloc[1] == pytest.approx(15.0, abs=0.1)
 
+        # Test min_hours threshold (18h)
+        # Day 1: 18 hours -> valid
+        # Day 2: 17 hours -> NaN
+        base2 = datetime(2025, 2, 1, 0, 0)
+        objs_thresh = [
+            WaterTemp(measure_timestamp=base2 + timedelta(hours=i), value=14.0 + 0.1 * np.sin(i))
+            for i in range(18)
+        ] + [
+            WaterTemp(measure_timestamp=base2 + timedelta(days=1, hours=i), value=14.0 + 0.1 * np.sin(i))
+            for i in range(17)
+        ]
+        d_series_thresh = hourly_to_daily_series(objs_thresh, min_hours=18)
+        assert pd.notna(d_series_thresh.iloc[0])
+        assert pd.isna(d_series_thresh.iloc[1])
+
     def test_preds_to_json(self):
         p1 = Pred(
             prediction_date=datetime(2025, 7, 15, 9, 0),

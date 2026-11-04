@@ -486,8 +486,14 @@ class PredictionWaterTempDaily:
                 cleaning = HOURLY_CLEANING if is_hourly else DAILY_CLEANING
 
             # convert objects to daily grid and clean values
+            min_hours = self._model_params.get("min_hours", 18)
             if is_hourly:
-                clean_series = hourly_to_daily_series(self._water_temp_historic, cleaning=cleaning, verbose=False)
+                clean_series = hourly_to_daily_series(
+                    self._water_temp_historic,
+                    cleaning=cleaning,
+                    verbose=False,
+                    min_hours=min_hours,
+                )
             else:
                 series = water_temp_to_series(self._water_temp_historic, freq="D")
                 clean_series = clean_water_temp(series, cleaning, verbose=False)
