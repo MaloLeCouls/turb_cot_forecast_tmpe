@@ -35,7 +35,9 @@ This Python package enables prediction of turbidity (TURB), total organic carbon
 Package Structure
 
 ```text
-turb_cot_forecast/                  # Main package for Turbidity and COT forecasting
+turb_cot_forecast/                  # Main package for Turbidity, COT and TMPE forecasting
+├── data_json/                      # Sample JSON data & runner scripts
+│   └── exemple_run_json.py         # End-to-end example pipeline run from JSON
 ├── examples/                       # Example scripts, notebooks, and serialized models
 │   ├── daily/                      # Examples for daily resolution forecasting
 │   │   ├── data_for_build_models/  # Sample training datasets
@@ -45,36 +47,29 @@ turb_cot_forecast/                  # Main package for Turbidity and COT forecas
 │       ├── data_for_build_models/  # Training datasets examples
 │       ├── data_for_prediction/    # Datasets examples for inference
 │       └── hourly.ipynb            # Jupyter notebook demonstrating the hourly pipeline
+├── figures/                        # Generated figures and evaluation plots (MAE, IC 95%)
+├── labo/                           # Standalone operational & analysis scripts
+│   ├── fit_and_save_all_models.py  # Train and export all 6 timestamped TMPE models
+│   ├── predire_temperature_eau.py  # Direct inference demonstration using latest models
+│   ├── evaluer_modeles_cv.py       # TimeSeriesSplit cross-validation evaluation
+│   ├── generer_graphiques_modeles.py # Generate model evaluation figures
+│   └── generer_graphique_mae_plis.py # Temporal stability analysis of MAE across CV folds
+├── models/                         # Serialized JSON models
+│   ├── {HORODATE}_water_temp_hourly_{centre}.json # Hourly diurnal profiles & CI bounds
+│   └── {HORODATE}_water_temp_daily_{centre}.json  # Daily standardized linear regressions & CI bounds
 ├── schemas/                        # Data structures and validation models (Dataclasses)
 │   ├── data_cot.py                 # Schema for Total Organic Carbon (COT) data
 │   ├── data_flow.py                # Schema for water flow data
-│   ├── data_pred.py                # Schema for prediction outputs
+│   ├── data_pred.py                # Schema for prediction outputs (with is_degraded flag)
 │   ├── data_turbidity.py           # Schema for turbidity data
 │   ├── data_water_temp.py          # Schema for water temperature data
 │   └── data_weather.py             # Schema for weather data (rain, temp, humidity)
 ├── services/                       # Core business logic (Data processing, modeling, inference)
-│   ├── daily/                      # Core logic for daily models
-│   │   ├── build_models_daily.py   # Pipeline to train daily models
-│   │   ├── prediction_daily.py     # Inference pipeline to generate daily predictions
-│   │   └── process_data_daily.py   # Data preprocessing for daily data
-│   └── hourly/                     # Core logic for hourly models
-│       ├── build_models_hourly.py  # Pipeline to train hourly models
-│       ├── prediction_hourly.py    # Inference pipeline to generate hourly predictions
-│       └── process_data_hourly.py  # Data preprocessing for hourly data
-├── tests/                          # Unit and integration tests using Pytest
-│   ├── conftest.py                 # Pytest configuration and shared fixtures
-│   ├── pytest.ini                  # Pytest execution settings
-│   ├── requirements-test.txt       # Specific dependencies needed to run the tests
-│   ├── test_build_models_daily.py  # Tests for daily model training
-│   ├── test_build_models_hourly.py # Tests for hourly model training
-│   ├── test_prediction_daily.py    # Tests for daily inference
-│   ├── test_prediction_hourly.py   # Tests for hourly inference
-│   ├── test_process_data_daily.py  # Tests for daily data processing
-│   ├── test_process_data_hourly.py # Tests for hourly data processing
-│   ├── test_schemas.py             # Tests to ensure data validation works properly
-│   └── test_utils.py               # Tests for shared utility functions
+│   ├── daily/                      # Core logic for daily models (build, predict, process)
+│   └── hourly/                     # Core logic for hourly models (build, predict, process)
+├── tests/                          # Unit and integration tests using Pytest (137 tests)
 └── utils/                          # Shared helper functions
-    └── utils.py                    # Common functions
+    └── utils.py                    # Common functions & find_latest_model_path()
 ```
 
 ## Data Models (Dataclasses)
@@ -135,7 +130,8 @@ class Pred:
     pred: float                 # Predicted value
     lower_bound_95: float       # Lower bound of 95% CI
     upper_bound_95: float       # Upper bound of 95% CI
-
+    is_degraded: bool = False   # Flag if prediction ran in degraded mode
+    degraded_reason: Optional[str] = None  # Reason for degraded mode (e.g. sensor gap imputation, bulletin fallback)
 ```
 ## Key Concepts
 
@@ -466,15 +462,59 @@ Ce module fournit la prévision de la température de l'eau aux résolutions hor
 | **Sortie** | 24 `Pred` (sérialisables via `preds_to_json`) | 7 `Pred` (sérialisables via `preds_to_json`) |
 | **Contrôle de la donnée**<br>(rejet → NaN, aucun comblement) | Hors plage [0,5 ; 50] °C, quasi-zéro (< 0,5 °C), pics (Hampel 0,5 °C sur 7 h, pic isolé 0,35 °C), capteur figé ≥ 48 h | Hors plage [0,5 ; 50] °C, quasi-zéro (< 0,5 °C), capteur figé ≥ 5 jours |
 | **Paramètres** | `cleaning` (`WaterTempCleaning`), `horizon`, `train_cut` | `cleaning` (`WaterTempCleaning`), `horizon` |
-| **Sauvegarde du modèle** | Dictionnaire JSON (`models/water_temp_hourly_{centre}.json`) | Dictionnaire JSON avec `StandardScaler` (`models/water_temp_daily_{centre}.json`) |
+| **Sauvegarde du modèle** | Modèle JSON horodaté (`models/{HORODATE}_water_temp_hourly_{centre}.json`) | Modèle JSON horodaté avec `StandardScaler` (`models/{HORODATE}_water_temp_daily_{centre}.json`) |
+| **Mode dégradé**<br>(traçabilité via `is_degraded` et `degraded_reason`) | Imputation par profil diurne des trous capteur $\le 5$ h | Repli bulletin météo (13h00 → 01h00 → veille) et inertie neutre eau J-1/J-2 |
 
 **Tags de référence par centre** :
 - **Marne (Neuilly-sur-Marne)** : Eau horaire `NEUILP124-PE-TMPE-I-H-O`, Eau journalière `NEUILPEB-PP010-TMPE-I-J-MOY-V`, Météo `ZE-ZEM-TMPA-Y-J-MOY-Y`
 - **Seine (Choisy-le-Roi)** : Eau horaire `CHOISP122-PE-TMPE-I-H-O`, Eau journalière `CHOISPEB-PP010-TMPE-I-J-MOY-V`, Météo `ZE-ZES-TMPA-Y-J-MOY-Y`
 - **Oise (Bassin de Ségur)** : Eau horaire `SEGURAEB-SA-TMPE-I-H-O`, Eau journalière `SEGURAEB-SA-TMPE-I-J-MOY-V`, Météo `ZE-ZEO-TMPA-Y-J-MOY-Y`
 
+### Résolution dynamique des modèles
+
+L'utilitaire `find_latest_model_path(models_dir, center_id, model_type)` dans `utils/utils.py` résout automatiquement le modèle le plus récent par tri chronologique de l'horodatage :
+
+```python
+from turb_cot_forecast.utils.utils import find_latest_model_path
+
+# Résout ex: models/20261106_153617_water_temp_hourly_marne.json
+latest_model_path = find_latest_model_path("models", "marne", "hourly")
+```
+
 ### Exemple de sortie JSON
 
+Format sérialisé en mode nominal :
 ```json
-{"prediction_date": "2025-07-15T09:00:00", "predicted_date": "2025-07-15T09:00:00", "time_horizon_in_days": 0, "pred": 23.567, "lower_bound_95": 23.473, "upper_bound_95": 23.660}
+{
+  "prediction_date": "2026-11-02T11:00:00",
+  "predicted_date": "2026-11-02T11:00:00",
+  "time_horizon_in_days": 0,
+  "pred": 11.81,
+  "lower_bound_95": 11.71,
+  "upper_bound_95": 11.91,
+  "is_degraded": false,
+  "degraded_reason": null
+}
 ```
+
+Format sérialisé en mode dégradé :
+```json
+{
+  "prediction_date": "2026-10-25T00:00:00",
+  "predicted_date": "2026-10-27T00:00:00",
+  "time_horizon_in_days": 0,
+  "pred": 13.24,
+  "lower_bound_95": 12.56,
+  "upper_bound_95": 13.82,
+  "is_degraded": true,
+  "degraded_reason": "Imputation eau T0-1 par inertie neutre"
+}
+```
+
+### Scripts opérationnels (`labo/`)
+
+- `labo/fit_and_save_all_models.py` : Entraîne et exporte les 6 modèles horodatés dans `models/`.
+- `labo/predire_temperature_eau.py` : Démonstration d'inférence directe chargeant automatiquement les derniers modèles générés.
+- `labo/evaluer_modeles_cv.py` : Évaluation par validation croisée temporelle (*TimeSeriesSplit* sur 4 blocs) pour les 3 centres.
+- `labo/generer_graphiques_modeles.py` : Génération des graphiques de MAE, IC 95% et poids des features.
+- `labo/generer_graphique_mae_plis.py` : Analyse de la stabilité temporelle de la MAE sur chaque pli de CV.
