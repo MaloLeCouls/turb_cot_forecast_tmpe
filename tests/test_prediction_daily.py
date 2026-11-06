@@ -268,6 +268,8 @@ class TestPredictionWaterTempDaily:
         preds = predicteur.prediction_pipeline()
         assert len(preds) == 7
         assert preds[0].pred == 22.0
+        assert preds[0].is_degraded is True
+        assert "Imputation eau T0-1" in preds[0].degraded_reason
 
     def test_journalier_mode_degrade_t0_manquant(self):
         t0 = datetime(2025, 7, 14)

@@ -163,6 +163,8 @@ class TestPredictionWaterTempHourly:
         # gap is imputed: predictions start right after the end of input data
         assert preds[0].prediction_date == objets[-1].measure_timestamp + timedelta(hours=1)
         assert len(preds) == 24
+        assert preds[0].is_degraded is True
+        assert "Imputation trou capteur eau" in preds[0].degraded_reason
 
     def test_horaire_recul_si_trou_trop_long(self):
         objets = self._constant_data()

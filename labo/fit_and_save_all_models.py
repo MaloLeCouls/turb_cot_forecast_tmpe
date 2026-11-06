@@ -82,6 +82,8 @@ def main():
         print(f"CENTRE : {name.upper()}")
         print("-" * 80)
 
+        horodate = datetime.now().strftime("%Y%m%d_%H%M%S")
+
         # -------------------------------------------------------------
         # A. PIPELINE HORAIRE
         # -------------------------------------------------------------
@@ -91,9 +93,11 @@ def main():
         print(f"  -> {len(water_h):,} points chargés.")
 
         builder_h = BuildModelsWaterTempHourly(water_temp_historic=water_h, horizon=24)
-        model_file_h = MODELS_DIR / f"water_temp_hourly_{center_id}.json"
+        model_file_h = MODELS_DIR / f"{horodate}_water_temp_hourly_{center_id}.json"
         res_h = builder_h.build_pipeline(output_path=model_file_h)
-        print(f"  -> Modèle horaire sauvegardé : {model_file_h} ({model_file_h.stat().st_size:,} octets)")
+        # Copie de référence sans horodate pour compatibilité
+        builder_h.save_to_json(MODELS_DIR / f"water_temp_hourly_{center_id}.json", res_h)
+        print(f"  -> Modèle horaire sauvegardé : {model_file_h.name} ({model_file_h.stat().st_size:,} octets)")
 
         # -------------------------------------------------------------
         # B. PIPELINE JOURNALIER (avec StandardScaler & Bulletins Météo)
@@ -110,9 +114,11 @@ def main():
             weather_forecast_historic=weather_d,
             horizon=7,
         )
-        model_file_d = MODELS_DIR / f"water_temp_daily_{center_id}.json"
+        model_file_d = MODELS_DIR / f"{horodate}_water_temp_daily_{center_id}.json"
         res_d = builder_d.build_pipeline(output_path=model_file_d)
-        print(f"  -> Modèle journalier sauvegardé : {model_file_d} ({model_file_d.stat().st_size:,} octets)")
+        # Copie de référence sans horodate pour compatibilité
+        builder_d.save_to_json(MODELS_DIR / f"water_temp_daily_{center_id}.json", res_d)
+        print(f"  -> Modèle journalier sauvegardé : {model_file_d.name} ({model_file_d.stat().st_size:,} octets)")
 
         # Collect coefficients for interpretability table
         for h_idx, m in enumerate(res_d["models"], start=1):

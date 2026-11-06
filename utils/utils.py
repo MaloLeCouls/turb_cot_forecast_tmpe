@@ -3,7 +3,8 @@ import pandas as pd
 import numpy as np
 from lightgbm import LGBMRegressor
 import optuna
-from typing import List, Optional
+from typing import List, Optional, Union
+from pathlib import Path
 from turb_cot_forecast.schemas.data_water_temp import WaterTemp
 from turb_cot_forecast.schemas.data_weather import Weather
 from turb_cot_forecast.schemas.data_pred import Pred
@@ -683,5 +684,30 @@ def daily_features(
 # serialize list of predictions to json string
 def preds_to_json(preds: List[Pred]) -> str:
     return json.dumps([asdict(p) for p in preds], default=lambda d: d.isoformat())
+
+
+# find the latest model file for a given center and resolution
+def find_latest_model_path(
+    models_dir: Union[str, Path], center_id: str, model_type: str = "hourly"
+) -> Path:
+    """Find the latest model JSON file with timestamp prefix, or fallback to unversioned name."""
+    models_path = Path(models_dir)
+    # Search for timestamped models: YYYYMMDD_HHMMSS_water_temp_{type}_{center}.json
+    pattern_timestamped = f"*_*_water_temp_{model_type}_{center_id}.json"
+    matches = sorted(list(models_path.glob(pattern_timestamped)), key=lambda p: p.name, reverse=True)
+    if matches:
+        return matches[0]
+
+    # Search for any pattern matching water_temp_{type}_{center}.json
+    pattern_general = f"*water_temp_{model_type}_{center_id}.json"
+    all_matches = sorted(list(models_path.glob(pattern_general)), key=lambda p: p.stat().st_mtime, reverse=True)
+    if all_matches:
+        return all_matches[0]
+
+    fallback = models_path / f"water_temp_{model_type}_{center_id}.json"
+    if fallback.exists():
+        return fallback
+
+    raise FileNotFoundError(f"No model found for center '{center_id}' and type '{model_type}' in {models_dir}")
 
 

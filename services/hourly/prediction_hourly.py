@@ -339,6 +339,8 @@ class PredictionWaterTempHourly:
         # empty attributes filled during prediction
         self._series = None
         self._predictions = None
+        self._is_degraded: bool = False
+        self._degraded_reason: Optional[str] = None
 
     @property
     def metrics(self) -> Optional[Dict]:
@@ -382,12 +384,17 @@ class PredictionWaterTempHourly:
             last_timestamp = self._series.index[-1]
             gap_hours = int((last_timestamp - origin) / pd.Timedelta(hours=1))
             if 0 < gap_hours <= self.max_impute_gap_hours:
+                self._is_degraded = True
+                self._degraded_reason = f"Imputation trou capteur eau ({gap_hours}h) via profil diurne"
                 missing_range = pd.date_range(origin + pd.Timedelta(hours=1), last_timestamp, freq="h")
                 for target_dt in missing_range:
                     h_step = int((target_dt - origin) / pd.Timedelta(hours=1))
                     val = float(hourly_forecast(self._series, profile, pd.DatetimeIndex([origin]), h_step)[0])
                     self._series.loc[target_dt] = val
                 origin = last_timestamp
+            else:
+                self._is_degraded = False
+                self._degraded_reason = None
 
             origins = pd.DatetimeIndex([origin])
 
@@ -426,6 +433,8 @@ class PredictionWaterTempHourly:
                     pred=float(row.pred),
                     lower_bound_95=float(row.lower_95),
                     upper_bound_95=float(row.upper_95),
+                    is_degraded=self._is_degraded,
+                    degraded_reason=self._degraded_reason,
                 )
                 prediction_objects.append(pred_obj)
 

@@ -143,6 +143,8 @@ class TestPred:
         assert pred.pred == 2.8
         assert pred.lower_bound_95 == 2.1
         assert pred.upper_bound_95 == 3.5
+        assert pred.is_degraded is False
+        assert pred.degraded_reason is None
     
     def test_flow_pred_with_none_bounds(self):
         """Test Pred with None confidence bounds."""

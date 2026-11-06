@@ -457,6 +457,9 @@ class PredictionWaterTempDaily:
         self._bulletins = None
         self._features_df = None
         self._predictions = None
+        self._is_degraded: bool = False
+        self._mode: str = "classique"
+        self._degraded_reasons: List[str] = []
 
     @property
     def metrics(self) -> Optional[Dict]:
@@ -537,6 +540,7 @@ class PredictionWaterTempDaily:
                 last_non_na = clean_series.dropna().last_valid_index()
                 if last_non_na is not None and (t0 - last_non_na) <= pd.Timedelta(days=self.max_impute_gap_days):
                     clean_series.loc[t0] = clean_series.loc[last_non_na]
+                    self._degraded_reasons.append("Imputation eau T0 par persistance")
 
             # Impute t0 - 1 if missing with neutral inertia
             t_minus_1 = t0 - pd.Timedelta(days=1)
@@ -544,14 +548,17 @@ class PredictionWaterTempDaily:
                 valid_before = clean_series.loc[:t_minus_1].dropna()
                 if not valid_before.empty and (t_minus_1 - valid_before.index[-1]) <= pd.Timedelta(days=self.max_impute_gap_days):
                     clean_series.loc[t_minus_1] = valid_before.iloc[-1]
+                    self._degraded_reasons.append("Imputation eau T0-1 par inertie neutre")
                 elif "eau_t0" in self._features and t0 in clean_series.index and pd.notna(clean_series.loc[t0]):
                     clean_series.loc[t_minus_1] = clean_series.loc[t0]
+                    self._degraded_reasons.append("Imputation eau T0-1 depuis T0")
 
             # Impute t0 - 2 if missing with neutral inertia
             t_minus_2 = t0 - pd.Timedelta(days=2)
             if t_minus_2 not in clean_series.index or pd.isna(clean_series.loc[t_minus_2]):
                 if t_minus_1 in clean_series.index and pd.notna(clean_series.loc[t_minus_1]):
                     clean_series.loc[t_minus_2] = clean_series.loc[t_minus_1]
+                    self._degraded_reasons.append("Imputation eau T0-2 par inertie neutre")
 
             clean_series = clean_series.sort_index()
 
@@ -596,6 +603,7 @@ class PredictionWaterTempDaily:
                     if isinstance(self._bulletins.index, pd.MultiIndex):
                         if (yesterday, target_day) in self._bulletins.index and pd.notna(self._bulletins.loc[(yesterday, target_day)]):
                             row["air_prevu"] = float(self._bulletins.loc[(yesterday, target_day)])
+                            self._degraded_reasons.append(f"Bascule bulletin météo veille pour J+{h}")
                         else:
                             raise ValueError(
                                 f"Missing weather forecast emitted on {t0.strftime('%Y-%m-%d')} for target {target_day.strftime('%Y-%m-%d')}. Lancer après l'enregistrement du bulletin de 13:00."
@@ -662,6 +670,9 @@ class PredictionWaterTempDaily:
                 prediction_date = t0
             prediction_objects = []
 
+            is_degraded = len(self._degraded_reasons) > 0
+            degraded_reason = "; ".join(self._degraded_reasons) if is_degraded else None
+
             for row in self._predictions.itertuples():
                 pred_obj = Pred(
                     prediction_date=prediction_date.to_pydatetime(),
@@ -670,6 +681,8 @@ class PredictionWaterTempDaily:
                     pred=float(row.pred),
                     lower_bound_95=float(row.lower_95),
                     upper_bound_95=float(row.upper_95),
+                    is_degraded=is_degraded,
+                    degraded_reason=degraded_reason,
                 )
                 prediction_objects.append(pred_obj)
 

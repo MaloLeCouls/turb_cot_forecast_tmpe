@@ -84,11 +84,14 @@ def main():
         water_hourly = load_water_series(c["id"], c["tag_hourly"])
         print(f"  [Données] {len(water_hourly):,} mesures horaires ({c['tag_hourly']})")
 
+        horodate = datetime.now().strftime("%Y%m%d_%H%M%S")
+
         # Entraînement & Sauvegarde JSON
         builder_h = BuildModelsWaterTempHourly(water_temp_historic=water_hourly, horizon=24)
-        model_path_h = MODELS_DIR / f"water_temp_hourly_{c['id']}.json"
+        model_path_h = MODELS_DIR / f"{horodate}_water_temp_hourly_{c['id']}.json"
         model_dict_h = builder_h.build_pipeline(output_path=model_path_h)
-        print(f"  [Modèle]  Sauvegardé : {model_path_h}")
+        builder_h.save_to_json(MODELS_DIR / f"water_temp_hourly_{c['id']}.json", model_dict_h)
+        print(f"  [Modèle]  Sauvegardé : {model_path_h.name}")
 
         # inférence 24h
         predictor_h = PredictionWaterTempHourly(
@@ -112,9 +115,10 @@ def main():
             weather_forecast_historic=weather_bulletins,
             horizon=7,
         )
-        model_path_d = MODELS_DIR / f"water_temp_daily_{c['id']}.json"
+        model_path_d = MODELS_DIR / f"{horodate}_water_temp_daily_{c['id']}.json"
         model_dict_d = builder_d.build_pipeline(output_path=model_path_d)
-        print(f"  [Modèle]  Sauvegardé : {model_path_d}")
+        builder_d.save_to_json(MODELS_DIR / f"water_temp_daily_{c['id']}.json", model_dict_d)
+        print(f"  [Modèle]  Sauvegardé : {model_path_d.name}")
 
         # predict le jour t0 (toutes les heures jusqu'à t0-1 sont disponibles, t0 est en cours)
         t0 = datetime(2026, 10, 25)
