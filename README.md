@@ -35,7 +35,7 @@ This Python package enables prediction of turbidity (TURB), total organic carbon
 Package Structure
 
 ```text
-turb_cot_forecast/                  # Main package for Turbidity, COT and TMPE forecasting
+turb_cot_tmpe_forecast/             # Main package for Turbidity, COT and TMPE forecasting
 ├── data_json/                      # Sample JSON data & runner scripts
 │   └── exemple_run_json.py         # End-to-end example pipeline run from JSON
 ├── examples/                       # Example scripts, notebooks, and serialized models
