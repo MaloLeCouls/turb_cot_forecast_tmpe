@@ -15,4 +15,5 @@ data_json/*
 # Miscellaneous
 figures/
 remarques.txt
+*.zip
 
