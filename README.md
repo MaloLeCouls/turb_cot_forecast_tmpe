@@ -455,15 +455,15 @@ Ce module fournit la prévision de la température de l'eau aux résolutions hor
 | | Horaire | Journalier |
 |---|---|---|
 | **Entrées obligatoires** | `water_temp_historic` | `water_temp_historic`, `weather_forecast` |
-| **Champs Weather requis** | — | `surface_temperature_celsius_mean`, `production_timestamp` |
-| **Profondeur (inférence)** | ≥ 1 valeur valide (conseillé : 48 h) | T0 et T0−1 + bulletin émis le jour T0 |
-| **Profondeur (entraînement)** | ≥ 1 an (12 mois du profil) | ≥ 1 an de bulletins archivés |
-| **Fréquence** | Toutes les heures | 1×/jour, après le bulletin de 13:00 (~14:15) |
+| **Champs Weather requis** | — | `surface_temperature_celsius_mean`, `measure_timestamp` |
+| **Profondeur (inférence)** | ≥ 1 valeur valide (conseillé : 48 h) | T0−1 et T0−2 + prévisions météo pour T0+1 à T0+7 |
+| **Profondeur (entraînement)** | ≥ 1 an (12 mois du profil) | ≥ 1 an d'historique météo journalier |
+| **Fréquence** | Toutes les heures | 1×/jour, avec le dernier bulletin météo reçu |
 | **Sortie** | 24 `Pred` (sérialisables via `preds_to_json`) | 7 `Pred` (sérialisables via `preds_to_json`) |
 | **Contrôle de la donnée**<br>(rejet → NaN, aucun comblement) | Hors plage [0,5 ; 50] °C, quasi-zéro (< 0,5 °C), pics (Hampel 0,5 °C sur 7 h, pic isolé 0,35 °C), capteur figé ≥ 48 h | Hors plage [0,5 ; 50] °C, quasi-zéro (< 0,5 °C), capteur figé ≥ 5 jours |
 | **Paramètres** | `cleaning` (`WaterTempCleaning`), `horizon`, `train_cut` | `cleaning` (`WaterTempCleaning`), `horizon` |
 | **Sauvegarde du modèle** | Modèle JSON horodaté (`models/{HORODATE}_water_temp_hourly_{centre}.json`) | Modèle JSON horodaté avec `StandardScaler` (`models/{HORODATE}_water_temp_daily_{centre}.json`) |
-| **Mode dégradé**<br>(traçabilité via `is_degraded` et `degraded_reason`) | Imputation par profil diurne des trous capteur $\le 5$ h | Repli bulletin météo (13h00 → 01h00 → veille) et inertie neutre eau J-1/J-2 |
+| **Mode dégradé**<br>(traçabilité via `is_degraded` et `degraded_reason`) | Imputation par profil diurne des trous capteur $\le 5$ h | Inertie neutre eau J-1/J-2 (en cas de doublon météo, le dernier bulletin transmis par `measure_timestamp` est retenu) |
 
 **Tags de référence par centre** :
 - **Marne (Neuilly-sur-Marne)** : Eau horaire `NEUILP124-PE-TMPE-I-H-O`, Eau journalière `NEUILPEB-PP010-TMPE-I-J-MOY-V`, Météo `ZE-ZEM-TMPA-Y-J-MOY-Y`

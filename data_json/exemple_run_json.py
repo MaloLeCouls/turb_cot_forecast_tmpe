@@ -59,7 +59,6 @@ def load_weather_bulletins(center_id: str, filename: str) -> list[Weather]:
         data = json.load(f)
     return [
         Weather(
-            production_timestamp=datetime.fromisoformat(d["production_timestamp"]),
             measure_timestamp=datetime.fromisoformat(d["measure_timestamp"]),
             surface_temperature_celsius_mean=float(d["surface_temperature_celsius_mean"]),
             surface_temperature_celsius_max=float(d["surface_temperature_celsius_max"]),
@@ -123,12 +122,13 @@ def main():
         # predict le jour t0 (toutes les heures jusqu'à t0-1 sont disponibles, t0 est en cours)
         t0 = datetime(2026, 10, 25)
         water_infer = [w for w in water_hourly if w.measure_timestamp < t0]
-        bulletins_infer = [b for b in weather_bulletins if t0 - timedelta(days=3) <= b.production_timestamp <= t0 + timedelta(days=2)]
+        bulletins_infer = [b for b in weather_bulletins if t0 < b.measure_timestamp <= t0 + timedelta(days=7)]
 
         predictor_d = PredictionWaterTempDaily(
             params_and_models=model_dict_d,
             water_temp_historic=water_infer,
             weather_forecast=bulletins_infer,
+            prediction_date=t0,
         )
         preds_d = predictor_d.prediction_pipeline()
         print(f"  [Prévisions] Inférence 7j :")

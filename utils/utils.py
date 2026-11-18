@@ -590,34 +590,18 @@ def residual_bounds(residuals, quantiles=(0.025, 0.975)) -> List[float]:
     return [float(low), float(high)]
 
 
-# convert Weather forecast objects to a series indexed by (emission, target) date or target date
+# convert Weather forecast objects to a series indexed by target date
 def bulletins_to_series(forecasts: List[Weather]) -> pd.Series:
-    # 1. Forecasts with production timestamp (Météo-France bulletins mode)
-    with_prod = [
+    valid = [
         f
         for f in forecasts
-        if f.production_timestamp is not None
-        and f.surface_temperature_celsius_mean is not None
+        if f.surface_temperature_celsius_mean is not None
+        and pd.notna(f.surface_temperature_celsius_mean)
     ]
-    if with_prod:
-        df = pd.DataFrame(
-            {
-                "production": [f.production_timestamp for f in with_prod],
-                "emission": [pd.Timestamp(f.production_timestamp).normalize() for f in with_prod],
-                "cible": [pd.Timestamp(f.measure_timestamp).normalize() for f in with_prod],
-                "temp": [float(f.surface_temperature_celsius_mean) for f in with_prod],
-            }
-        )
-        df = df.sort_values("production")
-        df = df.drop_duplicates(["emission", "cible"], keep="last")
-        return df.set_index(["emission", "cible"])["temp"].astype(float)
-
-    # 2. Observed real weather or oracle forecasts (without production timestamp)
-    valid = [f for f in forecasts if f.surface_temperature_celsius_mean is not None]
     if not valid:
         return pd.Series(
             dtype=float,
-            index=pd.MultiIndex.from_tuples([], names=["emission", "cible"]),
+            index=pd.DatetimeIndex([], name="cible"),
         )
 
     df = pd.DataFrame(
@@ -626,8 +610,9 @@ def bulletins_to_series(forecasts: List[Weather]) -> pd.Series:
             "temp": [float(f.surface_temperature_celsius_mean) for f in valid],
         }
     )
-    df = df.sort_values("cible").drop_duplicates("cible", keep="last")
-    return df.set_index("cible")["temp"].astype(float)
+    # Keep the last bulletin in list order per target date before sorting chronologically
+    df = df.drop_duplicates("cible", keep="last")
+    return df.set_index("cible")["temp"].astype(float).sort_index()
 
 
 # convert hourly water temperature objects to cleaned daily mean series
@@ -661,10 +646,7 @@ def daily_features(
     t0 = water.index
     cible = t0 + pd.Timedelta(days=horizon)
     mois = cible.month - 1
-    if isinstance(bulletins.index, pd.MultiIndex):
-        air_prevu = bulletins.reindex(pd.MultiIndex.from_arrays([t0, cible])).to_numpy()
-    else:
-        air_prevu = bulletins.reindex(cible).to_numpy()
+    air_prevu = bulletins.reindex(cible).to_numpy()
 
     data = {
         "air_prevu": air_prevu,

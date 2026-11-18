@@ -15,6 +15,10 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+_REPO_PARENT = str(Path(__file__).resolve().parents[2])
+if _REPO_PARENT not in sys.path:
+    sys.path.insert(0, _REPO_PARENT)
+
 from turb_cot_forecast.schemas.data_water_temp import WaterTemp
 from turb_cot_forecast.schemas.data_weather import Weather
 from turb_cot_forecast.services.hourly.prediction_hourly import PredictionWaterTempHourly
@@ -73,7 +77,6 @@ def load_bulletins(center_id: str, filename: str) -> list[Weather]:
         data = json.load(f)
     return [
         Weather(
-            production_timestamp=datetime.fromisoformat(d["production_timestamp"]),
             measure_timestamp=datetime.fromisoformat(d["measure_timestamp"]),
             surface_temperature_celsius_mean=float(d["surface_temperature_celsius_mean"]),
             surface_temperature_celsius_max=float(d["surface_temperature_celsius_max"]),
@@ -142,13 +145,14 @@ def main():
         bulletins_all = load_bulletins(c["id"], c["bulletins_file"])
         bulletins_infer_d = [
             b for b in bulletins_all
-            if t0_d - timedelta(days=3) <= b.production_timestamp <= t0_d + timedelta(days=2)
+            if t0_d < b.measure_timestamp <= t0_d + timedelta(days=7)
         ]
 
         predictor_d = PredictionWaterTempDaily(
             params_and_models=model_dict_d,
             water_temp_historic=water_infer_d,
             weather_forecast=bulletins_infer_d,
+            prediction_date=t0_d,
         )
         preds_d = predictor_d.prediction_pipeline()
 

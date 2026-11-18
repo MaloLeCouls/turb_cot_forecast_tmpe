@@ -99,25 +99,21 @@ class TestWeather:
         assert weather.measure_timestamp == ts
         assert weather.relative_humidity_percent_max == 80.0
         assert weather.surface_temperature_celsius_mean is None
-        assert weather.production_timestamp is None
 
     def test_weather_bulletin(self):
-        """Test creating a Weather object with bulletin info (weather forecast)."""
+        """Test creating a Weather object with mean temperature (weather forecast)."""
         measure_ts = datetime(2025, 7, 15)
-        prod_ts = datetime(2025, 7, 14, 13, 0)
         weather = Weather(
             precipitation_sum=0.3,
             surface_temperature_celsius_max=25.5,
             measure_timestamp=measure_ts,
             surface_temperature_celsius_mean=21.4,
-            production_timestamp=prod_ts,
         )
 
         assert weather.precipitation_sum == 0.3
         assert weather.surface_temperature_celsius_max == 25.5
         assert weather.measure_timestamp == measure_ts
         assert weather.surface_temperature_celsius_mean == 21.4
-        assert weather.production_timestamp == prod_ts
 
 
 class TestPred:

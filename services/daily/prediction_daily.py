@@ -1,5 +1,5 @@
 import dataclasses
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional
 import numpy as np
@@ -440,6 +440,7 @@ class PredictionWaterTempDaily:
         water_temp_historic: List[WaterTemp],
         weather_forecast: List[Weather],
         max_impute_gap_days: int = MAX_IMPUTE_GAP_DAYS,
+        prediction_date: Optional[datetime] = None,
     ):
         self._params_and_models = params_and_models
         self._model_params = params_and_models.get("params", {})
@@ -451,6 +452,7 @@ class PredictionWaterTempDaily:
         self._water_temp_historic = water_temp_historic or []
         self._weather_forecast = weather_forecast or []
         self.max_impute_gap_days = max_impute_gap_days
+        self._prediction_date = prediction_date
         # empty attributes filled during prediction
         self._t0 = None
         self._series = None
@@ -472,9 +474,7 @@ class PredictionWaterTempDaily:
             if not self._water_temp_historic:
                 raise ValueError("water_temp_historic cannot be empty")
             if not self._weather_forecast:
-                raise ValueError(
-                    "weather_forecast cannot be empty. Lancer après l'enregistrement du bulletin de 13:00."
-                )
+                raise ValueError("weather_forecast cannot be empty.")
 
             # check frequency of input: hourly vs daily
             sample_diffs = pd.Series([o.measure_timestamp for o in self._water_temp_historic[:100]]).diff().dropna()
@@ -501,32 +501,37 @@ class PredictionWaterTempDaily:
                 series = water_temp_to_series(self._water_temp_historic, freq="D")
                 clean_series = clean_water_temp(series, cleaning, verbose=False)
 
-            # read weather bulletins
+            # read weather bulletins (latest forecast per target date)
             bulletins = bulletins_to_series(self._weather_forecast)
 
-            # Determine reference forecast date t0
-            if isinstance(bulletins.index, pd.MultiIndex):
-                t0_bulletin = bulletins.index.get_level_values(0).max()
-            elif not bulletins.empty:
-                t0_bulletin = bulletins.index.min() - pd.Timedelta(days=1)
-            else:
-                t0_bulletin = None
-
             if "eau_t0" in self._features:
-                t0 = clean_series.last_valid_index()
-                if t0 is None:
-                    raise ValueError("No valid water temperature data after cleaning")
-                last_day = clean_series.index[-1]
-                gap_days = int((last_day - t0) / pd.Timedelta(days=1))
-                if 0 < gap_days <= self.max_impute_gap_days:
-                    clean_series.loc[last_day] = clean_series.loc[t0]
-                    t0 = last_day
+                if self._prediction_date is not None:
+                    t0 = pd.Timestamp(self._prediction_date).normalize()
+                else:
+                    t0 = clean_series.last_valid_index()
+                    if t0 is None:
+                        raise ValueError("No valid water temperature data after cleaning")
+                    last_day = clean_series.index[-1]
+                    gap_days = int((last_day - t0) / pd.Timedelta(days=1))
+                    if 0 < gap_days <= self.max_impute_gap_days:
+                        clean_series.loc[last_day] = clean_series.loc[t0]
+                        t0 = last_day
             else:
                 last_valid = clean_series.dropna().last_valid_index()
                 if last_valid is None:
                     raise ValueError("No valid water temperature data after cleaning")
-                if t0_bulletin is not None:
-                    t0 = t0_bulletin
+                if self._prediction_date is not None:
+                    t0 = pd.Timestamp(self._prediction_date).normalize()
+                elif not bulletins.empty:
+                    t0_from_max = bulletins.index.max() - pd.Timedelta(days=self.HORIZON)
+                    t0_from_min = bulletins.index.min() - pd.Timedelta(days=1)
+                    max_allowed_t0 = last_valid + pd.Timedelta(days=1 + self.max_impute_gap_days)
+                    if last_valid <= t0_from_max <= max_allowed_t0:
+                        t0 = t0_from_max
+                    elif last_valid <= t0_from_min <= max_allowed_t0:
+                        t0 = t0_from_min
+                    else:
+                        t0 = last_valid + pd.Timedelta(days=1)
                 else:
                     t0 = last_valid + pd.Timedelta(days=1)
 
@@ -598,22 +603,9 @@ class PredictionWaterTempDaily:
                 # check that the weather forecast contains the target day T0 + h
                 if pd.isna(row["air_prevu"]):
                     target_day = t0 + pd.Timedelta(days=h)
-                    # fallback: check if previous bulletin (yesterday) covers target
-                    yesterday = t0 - pd.Timedelta(days=1)
-                    if isinstance(self._bulletins.index, pd.MultiIndex):
-                        if (yesterday, target_day) in self._bulletins.index and pd.notna(self._bulletins.loc[(yesterday, target_day)]):
-                            row["air_prevu"] = float(self._bulletins.loc[(yesterday, target_day)])
-                            self._degraded_reasons.append(f"Bascule bulletin météo veille pour J+{h}")
-                        else:
-                            raise ValueError(
-                                f"Missing weather forecast emitted on {t0.strftime('%Y-%m-%d')} for target {target_day.strftime('%Y-%m-%d')}. Lancer après l'enregistrement du bulletin de 13:00."
-                            )
-                    elif target_day in self._bulletins.index and pd.notna(self._bulletins.loc[target_day]):
-                        row["air_prevu"] = float(self._bulletins.loc[target_day])
-                    else:
-                        raise ValueError(
-                            f"Missing weather observation/forecast for target {target_day.strftime('%Y-%m-%d')}."
-                        )
+                    raise ValueError(
+                        f"Missing weather forecast for target {target_day.strftime('%Y-%m-%d')}."
+                    )
 
                 # check that no feature value is NaN
                 if row.isna().any():

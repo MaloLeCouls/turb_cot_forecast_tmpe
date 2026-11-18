@@ -59,7 +59,6 @@ def load_weather_bulletins(center_id: str, filename: str) -> list[Weather]:
         records = json.load(f)
     return [
         Weather(
-            production_timestamp=datetime.fromisoformat(r["production_timestamp"]),
             measure_timestamp=datetime.fromisoformat(r["measure_timestamp"]),
             surface_temperature_celsius_mean=float(r["surface_temperature_celsius_mean"]),
             surface_temperature_celsius_max=float(r["surface_temperature_celsius_max"]),

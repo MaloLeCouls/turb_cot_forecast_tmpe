@@ -200,14 +200,13 @@ class TestPredictionWaterTempDaily:
             WaterTemp(measure_timestamp=t0 - timedelta(days=1), value=21.0),
             WaterTemp(measure_timestamp=t0, value=22.0),
         ]
-        # bulletins emitted on T0 for targets T0+1 to T0+7
+        # bulletins for targets T0+1 to T0+7
         forecasts = [
             Weather(
                 precipitation_sum=0.0,
                 surface_temperature_celsius_max=25.0,
                 measure_timestamp=t0 + timedelta(days=h),
                 surface_temperature_celsius_mean=20.0,
-                production_timestamp=t0 + timedelta(hours=13),
             )
             for h in range(1, 8)
         ]
@@ -247,7 +246,6 @@ class TestPredictionWaterTempDaily:
                 surface_temperature_celsius_max=25.0,
                 measure_timestamp=t0 + timedelta(days=h),
                 surface_temperature_celsius_mean=20.0,
-                production_timestamp=t0 + timedelta(hours=13),
             )
             for h in range(1, 8)
         ]
@@ -285,7 +283,6 @@ class TestPredictionWaterTempDaily:
                 surface_temperature_celsius_max=25.0,
                 measure_timestamp=t0 + timedelta(days=h),
                 surface_temperature_celsius_mean=20.0,
-                production_timestamp=t0 + timedelta(hours=13),
             )
             for h in range(1, 8)
         ]
@@ -307,23 +304,21 @@ class TestPredictionWaterTempDaily:
         assert len(preds) == 7
         assert preds[0].pred == 21.0
 
-    def test_journalier_mode_degrade_bulletin_veille(self):
+    def test_journalier_bulletin_incomplet_leve_erreur(self):
         t0 = datetime(2025, 7, 14)
         water = [
             WaterTemp(measure_timestamp=t0 - timedelta(days=1), value=21.0),
             WaterTemp(measure_timestamp=t0, value=22.0),
         ]
-        # weather bulletin emitted yesterday (T0 - 1)
-        yesterday = t0 - timedelta(days=1)
+        # Missing J+7 (only T0+1 to T0+6 provided)
         forecasts = [
             Weather(
                 precipitation_sum=0.0,
                 surface_temperature_celsius_max=25.0,
                 measure_timestamp=t0 + timedelta(days=h),
                 surface_temperature_celsius_mean=19.5,
-                production_timestamp=yesterday + timedelta(hours=13),
             )
-            for h in range(1, 8)
+            for h in range(1, 7)
         ]
         modele = {
             "params": {
@@ -339,9 +334,8 @@ class TestPredictionWaterTempDaily:
             water_temp_historic=water,
             weather_forecast=forecasts,
         )
-        preds = predicteur.prediction_pipeline()
-        assert len(preds) == 7
-        assert preds[0].pred == 19.5
+        with pytest.raises(PredictionError, match="Missing weather forecast for target"):
+            predicteur.prediction_pipeline()
 
     def test_journalier_sans_bulletin(self):
         t0 = datetime(2025, 7, 14)
@@ -380,7 +374,6 @@ class TestPredictionWaterTempDaily:
                 surface_temperature_celsius_max=25.0,
                 measure_timestamp=t0 + timedelta(days=h),
                 surface_temperature_celsius_mean=20.0,
-                production_timestamp=t0 + timedelta(hours=13),
             )
             for h in range(1, 8)
         ]
@@ -429,7 +422,6 @@ class TestPredictionWaterTempDaily:
                 surface_temperature_celsius_max=25.0,
                 measure_timestamp=t0 + timedelta(days=h),
                 surface_temperature_celsius_mean=20.0,
-                production_timestamp=t0 + timedelta(hours=13),
             )
             for h in range(1, 8)
         ]
@@ -455,4 +447,123 @@ class TestPredictionWaterTempDaily:
         assert preds[0].predicted_date == t0 + timedelta(days=1)
         assert preds[0].prediction_date == t0
         assert np.isclose(preds[0].pred, 21.0, atol=0.05)
+
+    def test_journalier_fenetre_glissante_et_doublons(self):
+        """Weather forecast with past window [T0-3..T0+7] and duplicate target keeps last entry."""
+        t0 = datetime(2025, 7, 14)
+        water = [
+            WaterTemp(measure_timestamp=t0 - timedelta(days=2), value=20.0),
+            WaterTemp(measure_timestamp=t0 - timedelta(days=1), value=21.0),
+        ]
+        # Past window + future forecasts, with an older then newer entry for T0+1
+        forecasts = [
+            Weather(
+                precipitation_sum=0.0,
+                surface_temperature_celsius_max=25.0,
+                measure_timestamp=t0 + timedelta(days=h),
+                surface_temperature_celsius_mean=18.0,
+            )
+            for h in range(-3, 8)
+        ] + [
+            Weather(
+                precipitation_sum=0.0,
+                surface_temperature_celsius_max=25.0,
+                measure_timestamp=t0 + timedelta(days=1),
+                surface_temperature_celsius_mean=23.5,
+            )
+        ]
+        modele = {
+            "params": {
+                "cleaning": asdict(DAILY_CLEANING),
+                "horizon": 7,
+                "features": ["air_prevu", "eau_t0_moins_1", "eau_t0_moins_2", "mois_sin", "mois_cos"],
+            },
+            "models": [{"coef": [1.0, 0.0, 0.0, 0.0, 0.0], "intercept": 0.0} for _ in range(7)],
+            "quantile_models": [[-0.5, 0.5] for _ in range(7)],
+        }
+        predicteur = PredictionWaterTempDaily(
+            params_and_models=modele,
+            water_temp_historic=water,
+            weather_forecast=forecasts,
+        )
+        preds = predicteur.prediction_pipeline()
+        assert len(preds) == 7
+        assert preds[0].prediction_date == t0
+        assert preds[0].predicted_date == t0 + timedelta(days=1)
+        assert preds[0].pred == 23.5
+        assert preds[1].pred == 18.0
+
+    def test_journalier_trou_eau_t_minus_1_sans_production_timestamp(self):
+        """1-day water gap (last_valid = T0-2) still anchors t0=T0 and triggers neutral inertia."""
+        t0 = datetime(2025, 7, 14)
+        water = [
+            WaterTemp(measure_timestamp=t0 - timedelta(days=3), value=19.5),
+            WaterTemp(measure_timestamp=t0 - timedelta(days=2), value=20.0),
+        ]
+        forecasts = [
+            Weather(
+                precipitation_sum=0.0,
+                surface_temperature_celsius_max=25.0,
+                measure_timestamp=t0 + timedelta(days=h),
+                surface_temperature_celsius_mean=21.0,
+            )
+            for h in range(1, 8)
+        ]
+        modele = {
+            "params": {
+                "cleaning": asdict(DAILY_CLEANING),
+                "horizon": 7,
+                "features": ["air_prevu", "eau_t0_moins_1", "eau_t0_moins_2", "mois_sin", "mois_cos"],
+            },
+            "models": [{"coef": [0.0, 1.0, 0.0, 0.0, 0.0], "intercept": 0.0} for _ in range(7)],
+            "quantile_models": [[-0.5, 0.5] for _ in range(7)],
+        }
+        predicteur = PredictionWaterTempDaily(
+            params_and_models=modele,
+            water_temp_historic=water,
+            weather_forecast=forecasts,
+        )
+        preds = predicteur.prediction_pipeline()
+        assert preds[0].prediction_date == t0
+        assert preds[0].predicted_date == t0 + timedelta(days=1)
+        assert preds[0].pred == 20.0
+        assert preds[0].is_degraded is True
+        assert "Imputation eau T0-1 par inertie neutre" in preds[0].degraded_reason
+
+    def test_journalier_prediction_date_explicite(self):
+        """Explicit prediction_date anchors t0 even when weather_forecast covers >7 days."""
+        t0 = datetime(2025, 7, 14)
+        water = [
+            WaterTemp(measure_timestamp=t0 - timedelta(days=2), value=20.0),
+            WaterTemp(measure_timestamp=t0 - timedelta(days=1), value=21.0),
+        ]
+        # 14-day forecast
+        forecasts = [
+            Weather(
+                precipitation_sum=0.0,
+                surface_temperature_celsius_max=25.0,
+                measure_timestamp=t0 + timedelta(days=h),
+                surface_temperature_celsius_mean=20.0 + h,
+            )
+            for h in range(1, 15)
+        ]
+        modele = {
+            "params": {
+                "cleaning": asdict(DAILY_CLEANING),
+                "horizon": 7,
+                "features": ["air_prevu", "eau_t0_moins_1", "eau_t0_moins_2", "mois_sin", "mois_cos"],
+            },
+            "models": [{"coef": [1.0, 0.0, 0.0, 0.0, 0.0], "intercept": 0.0} for _ in range(7)],
+            "quantile_models": [[-0.5, 0.5] for _ in range(7)],
+        }
+        predicteur = PredictionWaterTempDaily(
+            params_and_models=modele,
+            water_temp_historic=water,
+            weather_forecast=forecasts,
+            prediction_date=t0,
+        )
+        preds = predicteur.prediction_pipeline()
+        assert preds[0].prediction_date == t0
+        assert preds[0].predicted_date == t0 + timedelta(days=1)
+        assert preds[0].pred == 21.0
 

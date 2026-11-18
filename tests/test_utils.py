@@ -603,36 +603,47 @@ class TestWaterTempHourly:
 class TestWaterTempDaily:
     """Test daily water temperature model utilities."""
 
-    def test_bulletins_dernier_emis(self):
-        # 2 bulletins for target 15/07 emitted on 14/07 (13:00 then 01:00)
+    def test_bulletins_dernier_recu(self):
+        # Multiple entries for the same target date (unsorted dates + duplicate target) -> keep last in list order
         w1 = Weather(
             precipitation_sum=0.0,
             surface_temperature_celsius_max=25.0,
             measure_timestamp=datetime(2025, 7, 15),
-            surface_temperature_celsius_mean=21.4,
-            production_timestamp=datetime(2025, 7, 14, 13, 0),
+            surface_temperature_celsius_mean=20.0,
         )
         w2 = Weather(
             precipitation_sum=0.0,
-            surface_temperature_celsius_max=25.0,
-            measure_timestamp=datetime(2025, 7, 15),
-            surface_temperature_celsius_mean=20.0,
-            production_timestamp=datetime(2025, 7, 14, 1, 0),
+            surface_temperature_celsius_max=24.0,
+            measure_timestamp=datetime(2025, 7, 14),
+            surface_temperature_celsius_mean=19.5,
         )
-        # forecast without production_timestamp should be ignored
         w3 = Weather(
             precipitation_sum=0.0,
             surface_temperature_celsius_max=25.0,
             measure_timestamp=datetime(2025, 7, 15),
-            surface_temperature_celsius_mean=19.0,
-            production_timestamp=None,
+            surface_temperature_celsius_mean=21.4,
         )
-        serie = bulletins_to_series([w1, w2, w3])
-        assert len(serie) == 1
-        assert serie.loc[(pd.Timestamp("2025-07-14"), pd.Timestamp("2025-07-15"))] == 21.4
+        # Entry without surface_temperature_celsius_mean should be ignored
+        w4 = Weather(
+            precipitation_sum=0.0,
+            surface_temperature_celsius_max=25.0,
+            measure_timestamp=datetime(2025, 7, 15),
+            surface_temperature_celsius_mean=None,
+        )
+        serie = bulletins_to_series([w1, w2, w3, w4])
+        assert len(serie) == 2
+        assert isinstance(serie.index, pd.DatetimeIndex)
+        assert list(serie.index) == [pd.Timestamp("2025-07-14"), pd.Timestamp("2025-07-15")]
+        assert serie.loc[pd.Timestamp("2025-07-15")] == 21.4
+
+    def test_bulletins_vides(self):
+        serie = bulletins_to_series([])
+        assert serie.empty
+        assert isinstance(serie.index, pd.DatetimeIndex)
+        assert serie.index.name == "cible"
 
     def test_bulletins_meteo_reelle(self):
-        # real observed weather series without production_timestamp
+        # real observed weather series
         w1 = Weather(
             precipitation_sum=0.0,
             surface_temperature_celsius_max=25.0,
@@ -663,10 +674,7 @@ class TestWaterTempDaily:
         water = pd.Series([19.0, 20.0, 21.0], index=index)
         bulletins = pd.Series(
             [21.4],
-            index=pd.MultiIndex.from_tuples(
-                [(pd.Timestamp("2025-07-14"), pd.Timestamp("2025-07-15"))],
-                names=["emission", "cible"],
-            ),
+            index=pd.DatetimeIndex([pd.Timestamp("2025-07-15")], name="cible"),
         )
         features = daily_features(water, bulletins, horizon=1)
         row = features.loc["2025-07-14"].to_numpy()

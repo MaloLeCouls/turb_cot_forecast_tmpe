@@ -588,21 +588,15 @@ class TestBuildModelsWaterTempDaily:
             )
             for i in range(60)
         ]
-        # for each day, forecasts emitted at 13:00 for the next 8 days
-        forecasts = []
-        for i in range(60):
-            emission = t0 + timedelta(days=i, hours=13)
-            for target_offset in range(1, 9):
-                target_date = t0 + timedelta(days=i + target_offset)
-                forecasts.append(
-                    Weather(
-                        precipitation_sum=0.0,
-                        surface_temperature_celsius_max=15.0,
-                        measure_timestamp=target_date,
-                        surface_temperature_celsius_mean=float(12.0 + 0.2 * np.cos(i)),
-                        production_timestamp=emission,
-                    )
-                )
+        forecasts = [
+            Weather(
+                precipitation_sum=0.0,
+                surface_temperature_celsius_max=15.0,
+                measure_timestamp=t0 + timedelta(days=i),
+                surface_temperature_celsius_mean=float(12.0 + 0.2 * np.cos(i)),
+            )
+            for i in range(70)
+        ]
 
         builder = BuildModelsWaterTempDaily(
             water_temp_historic=water,
@@ -639,20 +633,15 @@ class TestBuildModelsWaterTempDaily:
             )
             for i in range(60)
         ]
-        forecasts = []
-        for i in range(60):
-            emission = t0 + timedelta(days=i, hours=13)
-            for target_offset in range(1, 9):
-                target_date = t0 + timedelta(days=i + target_offset)
-                forecasts.append(
-                    Weather(
-                        precipitation_sum=0.0,
-                        surface_temperature_celsius_max=15.0,
-                        measure_timestamp=target_date,
-                        surface_temperature_celsius_mean=float(12.0 + 0.2 * np.cos(i)),
-                        production_timestamp=emission,
-                    )
-                )
+        forecasts = [
+            Weather(
+                precipitation_sum=0.0,
+                surface_temperature_celsius_max=15.0,
+                measure_timestamp=t0 + timedelta(days=i),
+                surface_temperature_celsius_mean=float(12.0 + 0.2 * np.cos(i)),
+            )
+            for i in range(70)
+        ]
 
         builder = BuildModelsWaterTempDaily(
             water_temp_historic=water,
@@ -682,20 +671,15 @@ class TestBuildModelsWaterTempDaily:
             )
             for i in range(60)
         ]
-        forecasts = []
-        for i in range(60):
-            emission = t0 + timedelta(days=i, hours=13)
-            for target_offset in range(1, 9):
-                target_date = t0 + timedelta(days=i + target_offset)
-                forecasts.append(
-                    Weather(
-                        precipitation_sum=0.0,
-                        surface_temperature_celsius_max=15.0,
-                        measure_timestamp=target_date,
-                        surface_temperature_celsius_mean=float(12.0 + 0.2 * np.cos(i)),
-                        production_timestamp=emission,
-                    )
-                )
+        forecasts = [
+            Weather(
+                precipitation_sum=0.0,
+                surface_temperature_celsius_max=15.0,
+                measure_timestamp=t0 + timedelta(days=i),
+                surface_temperature_celsius_mean=float(12.0 + 0.2 * np.cos(i)),
+            )
+            for i in range(70)
+        ]
 
         builder = BuildModelsWaterTempDaily(
             water_temp_historic=water,
@@ -720,20 +704,15 @@ class TestBuildModelsWaterTempDaily:
             )
             for i in range(60 * 24)
         ]
-        forecasts = []
-        for i in range(60):
-            emission = t0 + timedelta(days=i, hours=13)
-            for target_offset in range(1, 9):
-                target_date = t0 + timedelta(days=i + target_offset)
-                forecasts.append(
-                    Weather(
-                        precipitation_sum=0.0,
-                        surface_temperature_celsius_max=15.0,
-                        measure_timestamp=target_date,
-                        surface_temperature_celsius_mean=float(12.0 + 0.2 * np.cos(i)),
-                        production_timestamp=emission,
-                    )
-                )
+        forecasts = [
+            Weather(
+                precipitation_sum=0.0,
+                surface_temperature_celsius_max=15.0,
+                measure_timestamp=t0 + timedelta(days=i),
+                surface_temperature_celsius_mean=float(12.0 + 0.2 * np.cos(i)),
+            )
+            for i in range(70)
+        ]
 
         builder = BuildModelsWaterTempDaily(
             water_temp_historic=water_h,

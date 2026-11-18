@@ -75,7 +75,6 @@ def load_weather(filepath: Path) -> list[Weather]:
         data = json.load(f)
     return [
         Weather(
-            production_timestamp=datetime.fromisoformat(d["production_timestamp"]),
             measure_timestamp=datetime.fromisoformat(d["measure_timestamp"]),
             surface_temperature_celsius_mean=float(d["surface_temperature_celsius_mean"]),
             surface_temperature_celsius_max=float(d["surface_temperature_celsius_max"]),
