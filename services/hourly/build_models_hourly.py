@@ -9,7 +9,7 @@ from dataclasses import asdict
 from datetime import datetime
 
 from sklearn.model_selection import TimeSeriesSplit
-from turb_cot_forecast.utils.utils import (
+from turb_cot_forecast_tmpe.utils.utils import (
     HOURLY_CLEANING,
     WaterTempCleaning,
     build_features_hourly,
@@ -22,15 +22,15 @@ from turb_cot_forecast.utils.utils import (
     train_models_multi_horizon,
     water_temp_to_series,
 )
-from turb_cot_forecast.services.hourly.process_data_hourly import ProcessDataHourly
+from turb_cot_forecast_tmpe.services.hourly.process_data_hourly import ProcessDataHourly
 
 
 # Import data models
-from turb_cot_forecast.schemas.data_turbidity import Turbidity
-from turb_cot_forecast.schemas.data_cot import COT
-from turb_cot_forecast.schemas.data_flow import Flow
-from turb_cot_forecast.schemas.data_weather import Weather
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.schemas.data_turbidity import Turbidity
+from turb_cot_forecast_tmpe.schemas.data_cot import COT
+from turb_cot_forecast_tmpe.schemas.data_flow import Flow
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
 
 class ModelBuildingError(Exception):
     """Exception for errors during model building."""

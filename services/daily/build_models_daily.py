@@ -11,7 +11,7 @@ from sklearn.model_selection import TimeSeriesSplit
 from sklearn.linear_model import LinearRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
-from turb_cot_forecast.utils.utils import (
+from turb_cot_forecast_tmpe.utils.utils import (
     DAILY_CLEANING,
     HOURLY_CLEANING,
     WaterTempCleaning,
@@ -26,14 +26,14 @@ from turb_cot_forecast.utils.utils import (
     train_models_multi_horizon,
     water_temp_to_series,
 )
-from turb_cot_forecast.services.daily.process_data_daily import ProcessDataDaily
+from turb_cot_forecast_tmpe.services.daily.process_data_daily import ProcessDataDaily
 
 # Import data models
-from turb_cot_forecast.schemas.data_turbidity import Turbidity
-from turb_cot_forecast.schemas.data_cot import COT
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
-from turb_cot_forecast.schemas.data_flow import Flow
-from turb_cot_forecast.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.schemas.data_turbidity import Turbidity
+from turb_cot_forecast_tmpe.schemas.data_cot import COT
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.schemas.data_flow import Flow
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
 
 class ModelBuildingError(Exception):
     """Exception for errors during model building."""

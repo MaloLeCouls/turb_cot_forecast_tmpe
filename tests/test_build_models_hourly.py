@@ -4,13 +4,13 @@ import numpy as np
 import dataclasses
 from datetime import datetime, timedelta
 from unittest.mock import Mock, patch, MagicMock
-from turb_cot_forecast.services.hourly.build_models_hourly import (
+from turb_cot_forecast_tmpe.services.hourly.build_models_hourly import (
     BuildModelsHourly,
     BuildModelsWaterTempHourly,
     ModelBuildingError,
 )
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
-from turb_cot_forecast.utils.utils import HOURLY_CLEANING
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.utils.utils import HOURLY_CLEANING
 
 
 class TestBuildModelsHourly:

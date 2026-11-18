@@ -2,11 +2,11 @@ import pytest
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
-from turb_cot_forecast.schemas.data_turbidity import Turbidity
-from turb_cot_forecast.schemas.data_cot import COT
-from turb_cot_forecast.schemas.data_flow import Flow
-from turb_cot_forecast.schemas.data_weather import Weather
-from turb_cot_forecast.schemas.data_pred import Pred
+from turb_cot_forecast_tmpe.schemas.data_turbidity import Turbidity
+from turb_cot_forecast_tmpe.schemas.data_cot import COT
+from turb_cot_forecast_tmpe.schemas.data_flow import Flow
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.schemas.data_pred import Pred
 
 
 @pytest.fixture

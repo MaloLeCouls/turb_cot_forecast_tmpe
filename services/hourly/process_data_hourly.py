@@ -1,6 +1,6 @@
 import pandas as pd
 from typing import Tuple, Optional
-from turb_cot_forecast.utils.utils import remove_sudden_spikes
+from turb_cot_forecast_tmpe.utils.utils import remove_sudden_spikes
 
 class DataProcessingError(Exception):
     """Custom exception for data processing errors."""

@@ -4,10 +4,10 @@ import json
 import pytest
 import pandas as pd
 import numpy as np
-from turb_cot_forecast.schemas.data_pred import Pred
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
-from turb_cot_forecast.schemas.data_weather import Weather
-from turb_cot_forecast.utils.utils import (
+from turb_cot_forecast_tmpe.schemas.data_pred import Pred
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.utils.utils import (
     DAILY_CLEANING,
     HOURLY_CLEANING,
     build_features_daily,
@@ -683,7 +683,7 @@ class TestWaterTempDaily:
 
     def test_hourly_to_daily_series(self):
         from datetime import timedelta
-        from turb_cot_forecast.utils.utils import hourly_to_daily_series
+        from turb_cot_forecast_tmpe.utils.utils import hourly_to_daily_series
         base = datetime(2025, 1, 1, 0, 0)
         # 48 hours of varying temperature (to avoid flatline detection)
         objs = [WaterTemp(measure_timestamp=base + timedelta(hours=i), value=15.0 + 0.1 * np.sin(i)) for i in range(48)]

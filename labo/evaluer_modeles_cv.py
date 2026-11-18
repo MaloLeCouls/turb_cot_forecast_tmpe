@@ -16,10 +16,10 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
-from turb_cot_forecast.schemas.data_weather import Weather
-from turb_cot_forecast.services.hourly.build_models_hourly import BuildModelsWaterTempHourly
-from turb_cot_forecast.services.daily.build_models_daily import BuildModelsWaterTempDaily
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.services.hourly.build_models_hourly import BuildModelsWaterTempHourly
+from turb_cot_forecast_tmpe.services.daily.build_models_daily import BuildModelsWaterTempDaily
 
 DATA_DIR = Path("data_json")
 FIG_DIR = Path("figures")

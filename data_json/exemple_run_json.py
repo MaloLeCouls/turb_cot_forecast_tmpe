@@ -3,12 +3,12 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
-from turb_cot_forecast.schemas.data_weather import Weather
-from turb_cot_forecast.services.hourly.build_models_hourly import BuildModelsWaterTempHourly
-from turb_cot_forecast.services.hourly.prediction_hourly import PredictionWaterTempHourly
-from turb_cot_forecast.services.daily.build_models_daily import BuildModelsWaterTempDaily
-from turb_cot_forecast.services.daily.prediction_daily import PredictionWaterTempDaily
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.services.hourly.build_models_hourly import BuildModelsWaterTempHourly
+from turb_cot_forecast_tmpe.services.hourly.prediction_hourly import PredictionWaterTempHourly
+from turb_cot_forecast_tmpe.services.daily.build_models_daily import BuildModelsWaterTempDaily
+from turb_cot_forecast_tmpe.services.daily.prediction_daily import PredictionWaterTempDaily
 
 if sys.stdout.encoding != "utf-8":
     try:

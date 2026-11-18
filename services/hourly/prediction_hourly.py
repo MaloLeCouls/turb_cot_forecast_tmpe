@@ -5,22 +5,22 @@ from typing import Dict, List, Tuple, Optional
 import numpy as np
 import pandas as pd
 
-from turb_cot_forecast.utils.utils import (
+from turb_cot_forecast_tmpe.utils.utils import (
     WaterTempCleaning,
     build_features_hourly,
     clean_water_temp,
     hourly_forecast,
     water_temp_to_series,
 )
-from turb_cot_forecast.services.hourly.process_data_hourly import ProcessDataHourly
+from turb_cot_forecast_tmpe.services.hourly.process_data_hourly import ProcessDataHourly
 
 # Import data models
-from turb_cot_forecast.schemas.data_turbidity import Turbidity
-from turb_cot_forecast.schemas.data_cot import COT
-from turb_cot_forecast.schemas.data_flow import Flow
-from turb_cot_forecast.schemas.data_weather import Weather
-from turb_cot_forecast.schemas.data_pred import Pred
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.schemas.data_turbidity import Turbidity
+from turb_cot_forecast_tmpe.schemas.data_cot import COT
+from turb_cot_forecast_tmpe.schemas.data_flow import Flow
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.schemas.data_pred import Pred
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
 
 
 class PredictionError(Exception):

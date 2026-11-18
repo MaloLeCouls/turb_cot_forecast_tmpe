@@ -5,15 +5,15 @@ import dataclasses
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from unittest.mock import Mock, patch, MagicMock
-from turb_cot_forecast.services.hourly.build_models_hourly import BuildModelsWaterTempHourly
-from turb_cot_forecast.services.hourly.prediction_hourly import (
+from turb_cot_forecast_tmpe.services.hourly.build_models_hourly import BuildModelsWaterTempHourly
+from turb_cot_forecast_tmpe.services.hourly.prediction_hourly import (
     PredictionHourly,
     PredictionWaterTempHourly,
     PredictionError,
 )
-from turb_cot_forecast.schemas.data_pred import Pred
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
-from turb_cot_forecast.utils.utils import HOURLY_CLEANING
+from turb_cot_forecast_tmpe.schemas.data_pred import Pred
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.utils.utils import HOURLY_CLEANING
 
 
 class TestPredictionHourly:
@@ -84,7 +84,7 @@ class TestPredictionHourly:
         assert isinstance(weather_df, pd.DataFrame)
         assert isinstance(forecast_df, pd.DataFrame)
     
-    @patch('turb_cot_forecast.services.hourly.prediction_hourly.ProcessDataHourly')
+    @patch('turb_cot_forecast_tmpe.services.hourly.prediction_hourly.ProcessDataHourly')
     def test_preprocess_data(self, mock_processor, predictor_hourly):
         """Test data preprocessing."""
         mock_processor_instance = MagicMock()

@@ -1,7 +1,7 @@
 import pytest
 import pandas as pd
 import numpy as np
-from turb_cot_forecast.services.hourly.process_data_hourly import ProcessDataHourly, DataProcessingError
+from turb_cot_forecast_tmpe.services.hourly.process_data_hourly import ProcessDataHourly, DataProcessingError
 
 
 class TestProcessDataHourly:

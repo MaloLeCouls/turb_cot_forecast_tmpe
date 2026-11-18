@@ -4,13 +4,13 @@ import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
 from unittest.mock import Mock, patch, MagicMock
-from turb_cot_forecast.services.daily.build_models_daily import (
+from turb_cot_forecast_tmpe.services.daily.build_models_daily import (
     BuildModelsDaily,
     BuildModelsWaterTempDaily,
     ModelBuildingError,
 )
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
-from turb_cot_forecast.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
 
 
 class TestBuildModelsDaily:
@@ -42,10 +42,10 @@ class TestBuildModelsDaily:
         base_date
     ):
         """Create a BuildModelsDaily instance with more data (150 days)."""
-        from turb_cot_forecast.schemas.data_turbidity import Turbidity
-        from turb_cot_forecast.schemas.data_cot import COT
-        from turb_cot_forecast.schemas.data_weather import Weather
-        from turb_cot_forecast.schemas.data_flow import Flow
+        from turb_cot_forecast_tmpe.schemas.data_turbidity import Turbidity
+        from turb_cot_forecast_tmpe.schemas.data_cot import COT
+        from turb_cot_forecast_tmpe.schemas.data_weather import Weather
+        from turb_cot_forecast_tmpe.schemas.data_flow import Flow
         from datetime import timedelta
         
         turbidity_data = [
@@ -270,10 +270,10 @@ class TestBuildModelsDaily:
         base_date
     ):
         """Test data extraction with COT as target."""
-        from turb_cot_forecast.schemas.data_turbidity import Turbidity
-        from turb_cot_forecast.schemas.data_cot import COT
-        from turb_cot_forecast.schemas.data_weather import Weather
-        from turb_cot_forecast.schemas.data_flow import Flow
+        from turb_cot_forecast_tmpe.schemas.data_turbidity import Turbidity
+        from turb_cot_forecast_tmpe.schemas.data_cot import COT
+        from turb_cot_forecast_tmpe.schemas.data_weather import Weather
+        from turb_cot_forecast_tmpe.schemas.data_flow import Flow
         from datetime import timedelta
         
         turbidity_data = [
@@ -410,7 +410,7 @@ class TestBuildModelsDaily:
         }
         
         mocker.patch(
-            'turb_cot_forecast.services.daily.build_models_daily.search_optuna',
+            'turb_cot_forecast_tmpe.services.daily.build_models_daily.search_optuna',
             return_value=mock_params
         )
         
@@ -424,7 +424,7 @@ class TestBuildModelsDaily:
         X, y = builder_with_more_data.extract_data()
         
         mocker.patch(
-            'turb_cot_forecast.services.daily.build_models_daily.search_optuna',
+            'turb_cot_forecast_tmpe.services.daily.build_models_daily.search_optuna',
             side_effect=RuntimeError("Optimization failed")
         )
         
@@ -460,7 +460,7 @@ class TestBuildModelsDaily:
         }
         
         mocker.patch(
-            'turb_cot_forecast.services.daily.build_models_daily.selection_features',
+            'turb_cot_forecast_tmpe.services.daily.build_models_daily.selection_features',
             return_value=mock_features
         )
         
@@ -515,7 +515,7 @@ class TestBuildModelsDaily:
         }
         
         mocker.patch(
-            'turb_cot_forecast.services.daily.build_models_daily.train_models_multi_horizon',
+            'turb_cot_forecast_tmpe.services.daily.build_models_daily.train_models_multi_horizon',
             return_value=mock_models
         )
         

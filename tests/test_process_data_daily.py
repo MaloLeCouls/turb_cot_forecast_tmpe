@@ -1,7 +1,7 @@
 import pytest
 import pandas as pd
 import numpy as np
-from turb_cot_forecast.services.daily.process_data_daily import ProcessDataDaily, DataProcessingError
+from turb_cot_forecast_tmpe.services.daily.process_data_daily import ProcessDataDaily, DataProcessingError
 
 
 class TestProcessDataDaily:

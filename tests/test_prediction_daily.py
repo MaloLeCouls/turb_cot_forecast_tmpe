@@ -4,15 +4,15 @@ import numpy as np
 from datetime import datetime, timedelta
 from unittest.mock import Mock, patch, MagicMock
 from dataclasses import asdict
-from turb_cot_forecast.services.daily.prediction_daily import (
+from turb_cot_forecast_tmpe.services.daily.prediction_daily import (
     PredictionDaily,
     PredictionWaterTempDaily,
     PredictionError,
 )
-from turb_cot_forecast.schemas.data_pred import Pred
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
-from turb_cot_forecast.schemas.data_weather import Weather
-from turb_cot_forecast.utils.utils import DAILY_CLEANING, HOURLY_CLEANING
+from turb_cot_forecast_tmpe.schemas.data_pred import Pred
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.utils.utils import DAILY_CLEANING, HOURLY_CLEANING
 
 
 class TestPredictionDaily:
@@ -112,7 +112,7 @@ class TestPredictionDaily:
         assert isinstance(weather_df, pd.DataFrame)
         assert isinstance(forecast_df, pd.DataFrame)
     
-    @patch('turb_cot_forecast.services.daily.prediction_daily.ProcessDataDaily')
+    @patch('turb_cot_forecast_tmpe.services.daily.prediction_daily.ProcessDataDaily')
     def test_preprocess_data(self, mock_processor, predictor):
         """Test data preprocessing."""
         mock_processor_instance = MagicMock()
@@ -126,8 +126,8 @@ class TestPredictionDaily:
         
         assert isinstance(result, pd.DataFrame)
     
-    @patch('turb_cot_forecast.services.daily.prediction_daily.ProcessDataDaily')
-    @patch('turb_cot_forecast.services.daily.prediction_daily.build_features_daily')
+    @patch('turb_cot_forecast_tmpe.services.daily.prediction_daily.ProcessDataDaily')
+    @patch('turb_cot_forecast_tmpe.services.daily.prediction_daily.build_features_daily')
     def test_build_features_daily(self, mock_build_features, mock_processor, predictor):
         """Test feature building."""
         mock_processor_instance = MagicMock()

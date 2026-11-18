@@ -19,11 +19,11 @@ _REPO_PARENT = str(Path(__file__).resolve().parents[2])
 if _REPO_PARENT not in sys.path:
     sys.path.insert(0, _REPO_PARENT)
 
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
-from turb_cot_forecast.schemas.data_weather import Weather
-from turb_cot_forecast.services.hourly.prediction_hourly import PredictionWaterTempHourly
-from turb_cot_forecast.services.daily.prediction_daily import PredictionWaterTempDaily
-from turb_cot_forecast.utils.utils import find_latest_model_path, preds_to_json
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.services.hourly.prediction_hourly import PredictionWaterTempHourly
+from turb_cot_forecast_tmpe.services.daily.prediction_daily import PredictionWaterTempDaily
+from turb_cot_forecast_tmpe.utils.utils import find_latest_model_path, preds_to_json
 
 if sys.stdout.encoding != "utf-8":
     try:

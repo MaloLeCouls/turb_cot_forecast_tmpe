@@ -35,7 +35,7 @@ This Python package enables prediction of turbidity (TURB), total organic carbon
 Package Structure
 
 ```text
-turb_cot_tmpe_forecast/             # Main package for Turbidity, COT and TMPE forecasting
+turb_cot_forecast_tmpe/             # Main package for Turbidity, COT and TMPE forecasting
 ├── data_json/                      # Sample JSON data & runner scripts
 │   └── exemple_run_json.py         # End-to-end example pipeline run from JSON
 ├── examples/                       # Example scripts, notebooks, and serialized models
@@ -194,11 +194,11 @@ These parameters and models can be updated with more recent data every 6 months 
 Step 1: Prepare Data
 
 ```python
-from turb_cot_forecast.schemas.data_turbidity import Turbidity
-from turb_cot_forecast.schemas.data_cot import COT
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
-from turb_cot_forecast.schemas.data_flow import Flow
-from turb_cot_forecast.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.schemas.data_turbidity import Turbidity
+from turb_cot_forecast_tmpe.schemas.data_cot import COT
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.schemas.data_flow import Flow
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
 from datetime import datetime
 
 # Create data objects
@@ -252,7 +252,7 @@ weather_data = [
 Step 2: Build and Train Models
 
 ```python
-from turb_cot_forecast.services.daily.build_models_daily import BuildModelsDaily
+from turb_cot_forecast_tmpe.services.daily.build_models_daily import BuildModelsDaily
 
 # Initialize builder
 builder = BuildModelsDaily(
@@ -296,7 +296,7 @@ The algorithm returns a **list of Pred objects**.
 Step 1: Prepare Data for Inference
 
 ```python
-from turb_cot_forecast.services.daily.prediction_daily import PredictionDaily
+from turb_cot_forecast_tmpe.services.daily.prediction_daily import PredictionDaily
 
 # Recent historical data (last 30 days)
 turbidity_recent = [...]  # Latest data
@@ -382,7 +382,7 @@ This dictionary must be stored (in pickle format, for example) and then loaded e
 These parameters and models can be updated with more recent data every 6 months or every year.
 
 ```python
-from turb_cot_forecast.services.hourly.build_models_hourly import BuildModelsHourly
+from turb_cot_forecast_tmpe.services.hourly.build_models_hourly import BuildModelsHourly
 
 # Initialize builder
 builder = BuildModelsHourly(
@@ -417,7 +417,7 @@ Example: If prediction_date = "2025-02-01 08:00:00", the algorithm requires fore
 The algorithm returns a **list of Pred objects**.
 
 ```python
-from turb_cot_forecast.services.hourly.prediction_hourly import PredictionHourly
+from turb_cot_forecast_tmpe.services.hourly.prediction_hourly import PredictionHourly
 
 # Initialize predictor
 predictor = PredictionHourly(
@@ -445,10 +445,10 @@ Ce module fournit la prévision de la température de l'eau aux résolutions hor
 
 ### Points d'entrée
 
-- **Horaire - Entraînement** : `turb_cot_forecast.services.hourly.build_models_hourly.BuildModelsWaterTempHourly.build_pipeline()`
-- **Horaire - Prédiction** : `turb_cot_forecast.services.hourly.prediction_hourly.PredictionWaterTempHourly.prediction_pipeline()`
-- **Journalier - Entraînement** : `turb_cot_forecast.services.daily.build_models_daily.BuildModelsWaterTempDaily.build_pipeline()`
-- **Journalier - Prédiction** : `turb_cot_forecast.services.daily.prediction_daily.PredictionWaterTempDaily.prediction_pipeline()`
+- **Horaire - Entraînement** : `turb_cot_forecast_tmpe.services.hourly.build_models_hourly.BuildModelsWaterTempHourly.build_pipeline()`
+- **Horaire - Prédiction** : `turb_cot_forecast_tmpe.services.hourly.prediction_hourly.PredictionWaterTempHourly.prediction_pipeline()`
+- **Journalier - Entraînement** : `turb_cot_forecast_tmpe.services.daily.build_models_daily.BuildModelsWaterTempDaily.build_pipeline()`
+- **Journalier - Prédiction** : `turb_cot_forecast_tmpe.services.daily.prediction_daily.PredictionWaterTempDaily.prediction_pipeline()`
 
 ### Contrat d'interface
 
@@ -475,7 +475,7 @@ Ce module fournit la prévision de la température de l'eau aux résolutions hor
 L'utilitaire `find_latest_model_path(models_dir, center_id, model_type)` dans `utils/utils.py` résout automatiquement le modèle le plus récent par tri chronologique de l'horodatage :
 
 ```python
-from turb_cot_forecast.utils.utils import find_latest_model_path
+from turb_cot_forecast_tmpe.utils.utils import find_latest_model_path
 
 # Résout ex: models/20261106_153617_water_temp_hourly_marne.json
 latest_model_path = find_latest_model_path("models", "marne", "hourly")

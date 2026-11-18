@@ -5,9 +5,9 @@ from lightgbm import LGBMRegressor
 import optuna
 from typing import List, Optional, Union
 from pathlib import Path
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
-from turb_cot_forecast.schemas.data_weather import Weather
-from turb_cot_forecast.schemas.data_pred import Pred
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.schemas.data_pred import Pred
 from dataclasses import asdict, dataclass
 from sklearn.multioutput import MultiOutputRegressor
 from sklearn.metrics import mean_absolute_error

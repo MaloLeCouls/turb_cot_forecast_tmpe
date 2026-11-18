@@ -8,10 +8,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from turb_cot_forecast.schemas.data_water_temp import WaterTemp
-from turb_cot_forecast.schemas.data_weather import Weather
-from turb_cot_forecast.services.hourly.build_models_hourly import BuildModelsWaterTempHourly
-from turb_cot_forecast.services.daily.build_models_daily import BuildModelsWaterTempDaily
+from turb_cot_forecast_tmpe.schemas.data_water_temp import WaterTemp
+from turb_cot_forecast_tmpe.schemas.data_weather import Weather
+from turb_cot_forecast_tmpe.services.hourly.build_models_hourly import BuildModelsWaterTempHourly
+from turb_cot_forecast_tmpe.services.daily.build_models_daily import BuildModelsWaterTempDaily
 
 if sys.stdout.encoding != "utf-8":
     try:
