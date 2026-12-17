@@ -16,4 +16,5 @@ data_json/*
 figures/
 remarques.txt
 *.zip
+*.pkl
 
